@@ -12,8 +12,8 @@ import time
 import webview
 
 from backend.paths import get_data_root
-from backend.scanner import list_directory, list_images
-from backend.server import start_server, get_base_url
+from backend.scanner import list_directory, list_images, warmup_list_images
+from backend.server import start_server, get_base_url, get_thumb_base_url
 
 
 def _get_screen_size() -> tuple[int, int]:
@@ -260,7 +260,7 @@ class Api:
         前端调用: await window.pywebview.api.list_images(dirPath)
         返回: [{ name, url, width, height, thumb_url }]
         """
-        return list_images(dir_path, get_base_url())
+        return list_images(dir_path, get_base_url(), thumb_base_url=get_thumb_base_url())
 
     def list_directory(self, dir_path: str) -> dict:
         """
@@ -268,7 +268,15 @@ class Api:
         前端调用: await window.pywebview.api.list_directory(dirPath)
         返回: { path, parent, dirs, images: [{name, thumb_url}] }
         """
-        return list_directory(dir_path, get_base_url())
+        return list_directory(dir_path, get_base_url(), thumb_base_url=get_thumb_base_url())
+
+    def warmup_images(self, dir_path: str):
+        """
+        侧栏进目录时后台预热图片清单缓存，使首次点图直接命中。
+        前端调用: window.pywebview.api.warmup_images(dirPath)（fire-and-forget，不等结果）
+        只登记最新请求即返回，实际扫描在 scanner 的后台 worker 里做，不阻塞桥接线程。
+        """
+        warmup_list_images(dir_path, get_base_url(), thumb_base_url=get_thumb_base_url())
 
     def toggle_fullscreen(self):
         """
@@ -296,6 +304,7 @@ def main():
     # 1. 启动内嵌 HTTP 图片服务（后台守护线程）
     start_server()
     print(f'[ScrollGallery] 图片服务已启动: {get_base_url()}')
+    print(f'[ScrollGallery] 缩略图服务已启动: {get_thumb_base_url()}')
 
     # 2. 创建 js_api 实例
     api = Api()

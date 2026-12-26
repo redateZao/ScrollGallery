@@ -1,0 +1,243 @@
+/* 02-sidebar-frame.css —— 侧栏框架 / 开关 / 回到顶部 / 收藏排序 / 宽度拖拽（原 L161-401） */
+
+/* ===== 右侧栏 ===== */
+#sidebar {
+    position: relative;              /* 供 ::before 的主色缝条定位到侧栏左缘 */
+    width: var(--sidebar-width);
+    flex-shrink: 0;
+    background: var(--bg-sidebar);
+    /*border-left: 1px solid var(--border-color);*/
+    overflow: hidden;
+    transition: width var(--transition-speed) ease;
+}
+
+/* 侧栏左缘 --resizer-gap 涂成主区色：让拖拽把手与 main 之间的那条缝看起来属于 main 而非侧栏 */
+#sidebar::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--resizer-gap);
+    height: 100%;
+    background: var(--bg-main);
+    pointer-events: none;   /* 纯装饰，不拦截侧栏内交互 */
+    z-index: 1;
+}
+
+#sidebar.collapsed {
+    width: 0;
+    border-left-color: transparent;
+}
+
+/* 内容固定宽度，收缩时被裁剪而不是重排，保证动画平滑 */
+#sidebar-content {
+    width: var(--sidebar-width);
+    height: 100%;
+    padding: 0 calc(12px - var(--scroll-extra, 0px)) 12px 26px; /* 右 padding 随滚动条变粗等量缩小（特大-3、超大-6），补偿原生条多吃宽度，使内容区恒为 SW-54、缩略图列数逐像素不变；「中」=12px 原样 */
+    overflow-y: auto;
+    scrollbar-gutter: stable; /* 无滚动条时也常驻滚动条槽位：内容区右缘恒距侧栏右缘 28px（与右上角开关按钮右缘及图钉按钮右缘恒对齐），出现/消失滚动条内容宽不变、不抖动 */
+}
+
+/* ===== 侧栏开关按钮（固定在窗口右上角） ===== */
+#sidebar-toggle {
+    position: fixed;
+    top: 20px;
+    right: 28px; /* 与「收藏」分段按钮右缘对齐（内容区右缘距侧栏右缘 = 右padding(12-extra) + 滚动条(16+extra) = 恒 28px）；收起侧栏时仍避开预览区悬浮条（≤22px） */
+    z-index: 10;
+    width: calc(72px * var(--side-scale, 1));
+    height: calc(34px * var(--side-scale, 1));
+    border: none; /* 仅去掉侧栏开关按钮的边框（局部覆盖，不影响全局 --border-color） */
+    border-radius: 6px;
+    background: var(--bg-button);
+    color: rgba(255, 255, 255, 0.4); /* 侧栏开关按钮专用色（已从全局 --text-primary 分离，不随其变动） */
+    font-size: calc(16px + var(--font-offset));
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s ease;
+}
+
+#sidebar-toggle:hover {
+    background: rgba(48, 48, 48, 0.5);
+    color: rgb(255, 255, 255);
+}
+
+#sidebar-toggle svg {
+    width: calc(20px * var(--side-scale, 1));
+    height: calc(20px * var(--side-scale, 1));
+}
+
+/* 图标随侧栏状态切换：展开时显示 »，收起时显示 « */
+#sidebar-toggle .icon-expand {
+    display: none;
+}
+
+#sidebar.collapsed ~ #sidebar-toggle .icon-expand {
+    display: block;
+}
+
+#sidebar.collapsed ~ #sidebar-toggle .icon-collapse {
+    display: none;
+}
+
+/* 沉浸隐藏态（小眼睛点击）且开启该设定时：隐藏侧栏“展开”态按钮；
+   即侧栏已收起时（#sidebar.collapsed）按钮为“展开”角色，隐藏它；侧栏展开时的“收起”态按钮保留 */
+#app.hide-extra-ui #sidebar.collapsed ~ #sidebar-toggle {
+    display: none;
+}
+
+/* 仅“收缩侧栏”态生效：侧栏当前展开、按钮显示 » */
+#sidebar:not(.collapsed) ~ #sidebar-toggle {
+    /* 在这里写你针对收缩按钮的微调，比如 background / color */
+    background: rgba(52, 52, 52, 0.71);
+    color: rgba(255, 255, 255, 0.89);
+}
+
+#sidebar:not(.collapsed) ~ #sidebar-toggle:hover {
+    background: rgb(111, 111, 111);
+    color: rgb(255, 255, 255);
+}
+
+/* ===== 回到顶部按钮（与「收藏排序」在侧栏水平中线两侧并排；距底部 5% 侧栏高；原型/颜色/透明度与侧栏开关一致） ===== */
+#back-to-top {
+    position: fixed;
+    bottom: 5vh; /* 距窗口底部 = 5% 侧栏高度（侧栏满高 = 100vh）*/
+    /* 默认（仅「回到顶部」一个按钮时）：单独居中于侧栏水平中线（距右缘 --sidebar-width/2）；
+       transform:translateX(50%) 让 right 直接表示按钮中心距右缘的距离。
+       「收藏排序」出现时由下方 #fav-sort.show ~ #back-to-top 规则整体右移，成对居中。 */
+    right: calc(var(--sidebar-width) / 2);
+    transform: translateX(50%);
+    z-index: 10;
+    width: var(--fab-w);   /* 自适应宽：取“最大宽”与“侧栏收窄后可容纳宽”的较小者，绝不溢出侧栏（见 :root --fab-w）*/
+    height: calc(36px * var(--side-scale, 1));
+    border: none;
+    border-radius: 6px;
+    background: rgba(102, 102, 102, 0.32);
+    color: rgba(255, 255, 255, 0.42);
+    font-size: calc(16px + var(--font-offset));
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s ease;
+}
+
+#back-to-top:hover {
+    background: rgb(111, 111, 111);
+    color: rgb(255, 255, 255);
+}
+
+#back-to-top svg {
+    width: calc(20px * var(--side-scale, 1));
+    height: calc(20px * var(--side-scale, 1));
+}
+
+/* 侧栏收起（宽 0）时无宿主，隐藏 */
+#sidebar.collapsed ~ #back-to-top {
+    display: none;
+}
+
+/* 注：沉浸隐藏模式（#app.hide-extra-ui）不影响本按钮，它始终随侧栏展开而可见。 */
+
+/* ===== 收藏排序切换按钮（与“回到顶部”并排，位于其左侧；整体居中于侧栏；仅「收藏」清单由 JS 加 .show 出现） ===== */
+#fav-sort {
+    position: fixed;
+    bottom: 5vh;                                      /* 与回到顶部同一水平线：距底部 5% 侧栏高 */
+    right: calc(var(--sidebar-width) / 2 + (var(--fab-w) + var(--fab-gap)) / 2);  /* 中线左侧：中心距右缘 = 半栏宽 + 半个“按钮宽+间距”（引用同一 --fab-w，与按钮实际宽度永远同步）*/
+    transform: translateX(50%);
+    z-index: 10;
+    width: var(--fab-w);   /* 自适应宽：取“最大宽”与“侧栏收窄后可容纳宽”的较小者，绝不溢出侧栏（见 :root --fab-w）*/
+    height: calc(36px * var(--side-scale, 1));
+    border: none;
+    border-radius: 6px;
+    background: rgba(102, 102, 102, 0.32);
+    color: rgba(255, 255, 255, 0.42);
+    font-size: calc(16px + var(--font-offset));
+    line-height: 1;
+    cursor: pointer;
+    display: none;                 /* 默认隐藏；收藏清单非空时 JS 加 .show 才显 */
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s ease;
+}
+
+#fav-sort.show {
+    display: flex;
+}
+
+/* 收藏排序按钮出现时：两按钮成对居中——回到顶部向右偏半个“按钮宽+间距”（收藏排序自身 right 已含向左的等量偏移）。
+   依赖 DOM 中 #fav-sort 排在 #back-to-top 之前（~ 只匹配后续兄弟）。 */
+#fav-sort.show ~ #back-to-top {
+    right: calc(var(--sidebar-width) / 2 - (var(--fab-w) + var(--fab-gap)) / 2);
+}
+
+#fav-sort:hover {
+    background: rgb(111, 111, 111);
+    color: rgb(255, 255, 255);
+}
+
+#fav-sort svg {
+    width: calc(20px * var(--side-scale, 1));
+    height: calc(20px * var(--side-scale, 1));
+    display: none;                 /* 两个图标默认都隐，按当前方向只显一个 */
+}
+
+/* 当前方向决定显哪一个：.fav-sort-desc → 降序箭头；否则 → 升序箭头 */
+#fav-sort.fav-sort-desc .icon-desc,
+#fav-sort:not(.fav-sort-desc) .icon-asc {
+    display: block;
+}
+
+/* 侧栏收起时无宿主，隐藏（特异性高于 .show，收起时即使加了 .show 也不显）*/
+#sidebar.collapsed ~ #fav-sort {
+    display: none;
+}
+
+/* ===== 侧栏宽度拖拽调节（仅当前会话生效，不持久化）===== */
+/* 把手整体落在侧栏内、并与边界留 4px 缝：既不压预览区的悬浮滚动条 #vscrollbar，
+   整条把手（含光标）都可拖，无“看得见却拖不动”的 padding 死区 */
+#sidebar-resizer {
+    position: absolute;
+    top: 0;
+    right: var(--sidebar-width);              /* 锚定到侧栏左缘（预览区与侧栏的边界）*/
+    transform: translateX(calc(100% + var(--resizer-gap)));  /* 右移自身宽+缝宽：完全落入侧栏且离边界 --resizer-gap；改宽度无需动这里 */
+    width: 12px;                              /* 整条都是拖动热区 */
+    height: 100%;
+    z-index: 30;
+    cursor: col-resize;
+    background: transparent;
+}
+
+/* 竖向指示线：平时透明，悬浮 / 拖动时显形 */
+#sidebar-resizer::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    /*left: 3px;*/
+    width: 8px;
+    height: 100%;
+    background: rgb(55, 55, 55);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+
+#sidebar-resizer:hover::after,
+#app.resizing #sidebar-resizer::after {
+    opacity: 0.7;
+}
+
+/* 侧栏收起时把手不可见（也无法拖） */
+#sidebar.collapsed ~ #sidebar-resizer {
+    display: none;
+}
+
+/* 拖动过程中关闭侧栏及联动元素的宽/位过渡，避免“橡皮筋”滞后 */
+#app.resizing #sidebar,
+#app.resizing #toolbar,
+#app.resizing #page-indicator,
+#app.resizing #vscrollbar {
+    transition: none;
+}

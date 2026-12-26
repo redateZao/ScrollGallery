@@ -1,0 +1,167 @@
+/* 03-overlays.css —— 悬浮工具栏 / 页码 / 悬浮滚动条 / 眼睛按钮（原 L402-567） */
+
+/* ===== 悬浮工具栏（预览区右下角） ===== */
+#toolbar {
+    position: absolute;
+    right: calc(var(--sidebar-width) + var(--toolbar-gap)); /* 紧贴预览区右缘，避开侧栏 */
+    bottom: 24px;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: right var(--transition-speed) ease; /* 与侧栏收放同步移动 */
+}
+
+/* 侧栏收起时，预览区占满窗口，工具栏贴到窗口右缘 */
+#sidebar.collapsed ~ #toolbar {
+    right: var(--toolbar-gap);
+}
+
+/* ===== 页码指示（预览区右上角，悬浮在图片上方） ===== */
+/* 与工具栏同侧定位（避开侧栏，侧栏收起时贴窗口右缘），z-index 高于图片不被覆盖 */
+#page-indicator {
+    position: absolute;
+    top: calc(40px + var(--page-down, 0px));   /* 基准 top 40px；特大/超大额外下移（+10/+20）；“中”=40px 原样 */
+    margin-top: 35px;
+    right: calc(var(--sidebar-width) + var(--page-gap));
+    z-index: 20;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(27, 27, 27, 0.3);
+    color: rgba(255, 255, 255, 0.7);
+    /*background: rgba(60, 60, 60, 0.3);*/
+    font-size: calc(16px + var(--font-offset));
+    text-align: center;
+    font-variant-numeric: tabular-nums; /* 等宽数字，数字变化时不抖动 */
+    letter-spacing: 0.5px;
+    /*backdrop-filter: blur(4px);*/
+    user-select: none;
+    pointer-events: none; /* 不拦截滚轮/点击，图片区交互不受影响 */
+    transition: right var(--transition-speed) ease;
+    display: none; /* 默认隐藏，加载图片后由 JS 显示 */
+}
+
+/* 侧栏收起时跟随工具栏贴到窗口右缘 */
+#sidebar.collapsed ~ #page-indicator {
+    right: var(--page-gap);
+}
+
+/* ===== 悬浮滚动条（覆盖在图片右缘之上，不占用布局宽度）===== */
+/* 隐藏 viewer 原生滚动条，回收它预留的宽度（黑边根源）；滚动能力由 overflow-y 保留 */
+#viewer::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+}
+
+/* 轨道容器：绝对定位跨在预览区右侧，整条永不拦截滚轮（pointer-events:none） */
+#vscrollbar {
+    position: absolute;
+    top: 0;
+    right: var(--sidebar-width); /* 紧贴预览区右缘，避开侧栏 */
+    width: calc(16px + var(--scroll-extra, 0px));
+    height: 100%;
+    z-index: 15;
+    opacity: 0;                 /* 默认隐藏；内容可滚动时 JS 加 .active 淡入 */
+    pointer-events: none;
+    transition: opacity 0.25s ease, right var(--transition-speed) ease;
+}
+
+#sidebar.collapsed ~ #vscrollbar {
+    right: 0;
+}
+
+#vscrollbar.active {
+    opacity: 1;
+}
+
+/* 滑块：颜色与上方原生 thumb 保持一致，可同处微调 */
+#vscrollbar .thumb {
+    position: absolute;
+    /*left: 2px;*/
+    width: calc(16px + var(--scroll-extra, 0px));
+    background: rgba(94, 94, 94, 0.71);
+    border-radius: 5px;
+    pointer-events: none;       /* 默认不拦截；.active 时才允许拖动 */
+    transition: background 0.15s ease;
+}
+
+/* 可滚动时滑块才接受鼠标拖动（轨道其余区域仍透传给图片区滚轮） */
+#vscrollbar.active .thumb {
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+#vscrollbar .thumb:hover,
+#vscrollbar.dragging .thumb {
+    background: rgba(125, 125, 125, 0.76);
+}
+
+/* 圆形半透明按钮，悬浮在图片上方 */
+.tool-btn {
+    width: calc(44px * var(--tool-scale, 1));
+    height: calc(44px * var(--tool-scale, 1));
+    border-radius: 50%;
+    border: none;
+    background: rgba(27, 27, 27, 0.1);
+    color: rgba(255, 255, 255, 0.4);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /*backdrop-filter: blur(4px); !* 透过按钮轻微模糊下方图片 *!*/
+    transition: background 0.15s ease;
+}
+
+.tool-btn:hover {
+    background: rgba(48, 48, 48, 0.5);
+    color: rgb(255, 255, 255);
+}
+
+.tool-btn svg {
+    width: calc(22px * var(--tool-scale, 1));
+    height: calc(22px * var(--tool-scale, 1));
+}
+
+/* 播放按钮：播放中显示暂停图标 */
+#btn-play .icon-pause {
+    display: none;
+}
+
+#btn-play.playing .icon-pause {
+    display: block;
+}
+
+#btn-play.playing .icon-play {
+    display: none;
+}
+
+/* ===== 眼睛按钮：隐藏/显示工具栏其余按钮 ===== */
+/* 默认显示睛眼图标，隐藏闭眼图标 */
+#btn-toggle-ui .icon-eye-off {
+    display: none;
+}
+
+/* ui-hidden 时：隐藏除眼睛按钮外的所有按钮（display:none 使布局自动收拢） */
+#toolbar.ui-hidden .tool-btn:not(#btn-toggle-ui) {
+    display: none;
+}
+
+/* ui-hidden 时：眼睛图标切换为闭眼 */
+#toolbar.ui-hidden #btn-toggle-ui .icon-eye {
+    display: none;
+}
+
+#toolbar.ui-hidden #btn-toggle-ui .icon-eye-off {
+    display: block;
+}
+
+/* ui-hidden 时：眼睛按钮自身变得更透明（它不受隐藏影响，故单独弱化存在感）。
+   只作用于 #btn-toggle-ui，不影响其它按钮；opacity 越小越透（0~1） */
+#toolbar.ui-hidden #btn-toggle-ui {
+    opacity: 0.30;
+}
+
+/* 隐藏态下悬浮到眼睛按钮（准备点它恢复）时变清晰，方便瞄准 */
+#toolbar.ui-hidden #btn-toggle-ui:hover {
+    opacity: 1;
+}

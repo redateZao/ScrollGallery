@@ -17,9 +17,18 @@ ScrollGallery 打包配置（PyInstaller onedir 模式）。
 # 前端静态资源：(源路径, 打包后所在目录)
 datas = [
     ('frontend/index.html', 'frontend'),
-    ('frontend/css/style.css', 'frontend/css'),
+    ('frontend/css/01-base.css', 'frontend/css'),
+    ('frontend/css/02-sidebar-frame.css', 'frontend/css'),
+    ('frontend/css/03-overlays.css', 'frontend/css'),
+    ('frontend/css/04-panels.css', 'frontend/css'),
+    ('frontend/css/05-sidebar-nav.css', 'frontend/css'),
     ('frontend/js/api.js', 'frontend/js'),
-    ('frontend/js/main.js', 'frontend/js'),
+    ('frontend/js/storage.js', 'frontend/js'),
+    ('frontend/js/playback.js', 'frontend/js'),
+    ('frontend/js/pagejump.js', 'frontend/js'),
+    ('frontend/js/viewer.js', 'frontend/js'),
+    ('frontend/js/input.js', 'frontend/js'),
+    ('frontend/js/settings.js', 'frontend/js'),
     ('frontend/js/sidebar.js', 'frontend/js'),
     ('frontend/idle.png', 'frontend'),   # 空态提示图（未选图时显示在“单击图片开始浏览”上方；因 images/ 未被 git 跟踪，改放 frontend 根）
 ]

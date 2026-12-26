@@ -1,0 +1,160 @@
+/* 01-base.css —— 主题变量 / 滚动条 / 整体布局 / 主区域 / 图片竖列（原 style.css L1-160） */
+
+/* ===== 主题变量（仅深色） ===== */
+:root {
+    color-scheme: dark; /* 让原生表单控件呈深色 */
+    --bg-main: #000000;
+    --bg-sidebar: #252526;
+    --bg-button: rgba(32, 32, 32, 0.15);
+    --bg-button-hover: #3a3a3b;
+    --text-primary: #e0e0e0;
+    --text-muted: #e1e1e1;
+    --border-color: #3d3d3d;
+    --sidebar-width: 472px;
+    --transition-speed: 0.25s;
+    --font-offset: 0px; /* 全局字号偏移：由快捷键面板「调整字体大小」滑块驱动，各处 font-size = calc(基准 + 本值) */
+    --tool-scale: 1; /* 工具栏按钮缩放倍率：由 JS 按字号档设定（特大=1.3、超大=1.5）；小/中/大=1 保持原样 */
+    --shortcut-scale: 1; /* 快捷键面板宽度额外倍率：由 JS 按字号档设定（大/特大/超大=1.1）；小/中=1 原样 */
+    --side-scale: 1; /* 侧栏开关 + 回到顶部按钮缩放倍率：由 JS 按字号档设定（特大=1.3、超大=1.6）；小/中/大=1 原样 */
+    /* 侧栏底部两个浮动按钮（回到顶部 / 收藏排序）的尺寸与间距：宽度自适应，绝不溢出侧栏。
+       两处 width 与两处偏移都引用 --fab-w，改宽度/间距只改这里、永不脱节。 */
+    --fab-gap: 12px;        /* 两按钮并排时它们之间的间距 */
+    --fab-margin: 10px;     /* 按钮组距侧栏左/右缘各保留的最小安全边距（侧栏收窄时靠它留出空隙）*/
+    --fab-w-max: 120px;     /* 单个按钮的理想最大宽（侧栏足够宽时用；随字号乘 --side-scale）*/
+    /* 实际单按钮宽 = “字号放大后的最大宽” 与 “侧栏收窄后每侧能容纳的宽” 取较小者：
+       后者 = (侧栏宽 - 两侧安全边距 - 中间间距) / 2，保证两个按钮加间距恰好不超出侧栏。 */
+    --fab-w: min(var(--fab-w-max) * var(--side-scale, 1), (var(--sidebar-width) - 2 * var(--fab-margin) - var(--fab-gap)) / 2);
+    --scroll-extra: 0px; /* 滚动条额外宽度：由 JS 按字号档设定（特大=+3px、超大=+6px）；基准 16px，小/中/大=0 原样 */
+    --page-scale: 1; /* 进度条轨道横向宽度缩放倍率：由 JS 按字号档设定（特大=1.1、超大=1.2）；小/中/大=1 原样 220px */
+    --page-down: 0px; /* 页码指示额外下移：由 JS 按字号档设定（特大=10px、超大=20px）；小/中/大=0 原样 */
+    --image-gap: 8px; /* 图片间距，之后做成可调 */
+    --image-width: calc(100vw * 3 / 7); /* 图片默认宽度：应用总宽度的 3/7，缩放功能将改此变量 */
+    --pan-x: 0px; /* 图片放大超盒子宽时的横向平移量：由 JS 写入，#image-strip 用 translateX 引用；默认 0 */
+    /* 侧栏缩略图盒子默认值（=“中”档）；实际由快捷键面板“预览图大小”滑块驱动，
+       启动时 settings.js 按持久化档位覆盖 --thumb-w / --thumb-h，此处仅作无 JS 时的回退值 */
+    --thumb-w: 132px;   /* 盒子宽 */
+    --thumb-h: 180px;   /* 盒子高 */
+    --thumb-gap: 3px;  /* 盒子间距 */
+    --resizer-gap: 4px; /* 拖拽把手与边界之间的缝（同时用于把该缝涂成主区色） */
+
+    /* 预览区悬浮元素距「预览区右缘」的间隙：各自独立，改一个不影响其它。
+       每个元素的“展开态 calc(+ gap)”与“侧栏收起态 right”都引用同一个变量，两者永不脱节 */
+    --toolbar-gap: 29px;   /* 工具栏 */
+    --page-gap: 40px;      /* 页码指示 */
+    --settings-gap: 76px;  /* 设置面板（= 工具栏间隙20 + 按钮宽44 + 间隙12）*/
+}
+
+/* ===== 滚动条自定义（Chromium / WebView2 内核）===== */
+/* 作用于侧栏等原生滚动条；#viewer 的原生条已在下方置 width:0 隐藏，改用悬浮条 */
+::-webkit-scrollbar {
+    width: calc(16px + var(--scroll-extra, 0px)); /* 竖向滚动条宽度：基准 16px，随字号档变粗（特大=19、超大=22）；作用于侧栏等原生条 */
+    height: 11px; /* 横向滚动条高度 */
+}
+
+::-webkit-scrollbar-track { /* 轨道（滑槽） */
+    background: transparent; /* 想透明可填 transparent */
+}
+
+::-webkit-scrollbar-thumb { /* 滑块（拖动部分） */
+    background: rgba(141, 141, 141, 0.47); /* 主色 */
+    border-radius: 5px; /* 圆角；想要细一点可加 border: 2px solid transparent + background-clip */
+}
+
+::-webkit-scrollbar-thumb:hover { /* 鼠标悬停滑块 */
+    background: #646464;
+}
+
+::-webkit-scrollbar-corner { /* 横竖滚动条交汇的右下角 */
+    background: #1e1e1e;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+/* 关闭焦点环：本应用以鼠标点击与自定义快捷键为主，
+   元素聚焦（点击 / Tab / Alt 选中）不显示浏览器默认描边 */
+:focus {
+    outline: none;
+}
+
+html, body {
+    height: 100%;
+    background: var(--bg-main);
+    color: var(--text-primary);
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    overflow: hidden;
+}
+
+/* ===== 整体布局 ===== */
+#app {
+    display: flex;
+    height: 100vh;
+    position: relative; /* 供悬浮工具栏定位 */
+    /* 显式背景：不再依赖 body 透色。否则全屏时 #app 被推到 top layer、
+       背后是浏览器默认纯黑 ::backdrop，body 的 --bg-main 透不上来，预览区会变黑，
+       与 #sidebar::before 涂成 --bg-main 的那条缝不一致而显形 */
+    background: var(--bg-main);
+}
+
+/* ===== 主区域：图片预览 ===== */
+#viewer {
+    flex: 1;
+    min-width: 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;   /* 空态：图片在上、“单击图片开始浏览”在下，竖排居中；加载图片后 has-images 改回 block，本行无效 */
+    align-items: center;
+    justify-content: center;
+    overflow-y: auto;
+    overflow-x: hidden;          /* 放大超盒子宽的图靠 --pan-x 平移看两侧，禁掉横向滚动条 */
+}
+
+/* 加载图片后：取消居中，回到正常文档流，内容超出时滚动 */
+#viewer.has-images {
+    display: block;
+}
+
+#empty-hint {
+    color: rgb(70, 70, 70);
+    font-size: calc(18px + var(--font-offset));
+    user-select: none;
+}
+
+/* 空态提示图（位于“单击图片开始浏览”上方）：宽度取 main 盒子比例、不随字号档位缩放 */
+#empty-image {
+    width: calc(100% * 2 / 7);   /* main 盒子（#viewer）宽度的 2/7；百分比相对 #viewer 内容宽解析，随窗口变但比例固定；想改比例只调这里的 2/7 */
+    height: auto;
+    max-width: 60%;
+    margin-bottom: 18px;
+    user-select: none;
+    -webkit-user-drag: none;
+    pointer-events: none;   /* 不拦截图片区交互 */
+}
+
+/* ===== 图片竖排列表 ===== */
+#image-strip {
+    display: flex;
+    flex-direction: column;
+    align-items: center; /* 图片宽度小于预览区时水平居中 */
+    gap: var(--image-gap);
+    padding: var(--image-gap) 0; /* 水平不留白，放到最大时图片可充满 viewer */
+    transform: translateX(var(--pan-x, 0px));  /* 横向平移载体：panX 由 JS 写入 CSS 变量，默认 0 不影响居中 */
+}
+
+/* 所有图片统一宽度，高度按比例自适应 */
+#image-strip img {
+    width: var(--image-width);
+    display: block;
+    /* 长按拖拽：禁用浏览器原生“拖图片”与选中，让左键拖拽完全交给我们的拖拽逻辑 */
+    user-select: none;
+    -webkit-user-drag: none;
+}
+
+/* 长按拖拽进行中：光标变为“已抓住”，提示图随光标上下走 */
+#viewer.drag-scrolling,
+#viewer.drag-scrolling * {
+    cursor: grabbing;
+}

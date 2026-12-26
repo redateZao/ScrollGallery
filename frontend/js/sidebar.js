@@ -1,5 +1,5 @@
-// ===== 侧栏目录导航（假数据预览） =====
-// 单击进入子目录 / 返回上级；单击图片缩略图进入预览（调用 main.js 的 openImagesAt）。
+// ===== 侧栏目录导航（真实后端 API） =====
+// 单击进入子目录 / 返回上级；单击图片缩略图进入预览（调用 viewer.js 的 openImagesAt）。
 // 上次所在目录通过 localStorage 记住，刷新（=重启应用）后恢复；
 // 图片区始终从空状态开始，只在单击图片缩略图时切换内容。
 
@@ -51,10 +51,9 @@ const favPreviewCache = new Map();
 // 仅影响“显示顺序”，不改写存储数组（存储数组顺序恒为收藏先后，追加 / 就地移除）。
 const FAV_SORT_KEY = 'imageviewer.favSort';
 function loadFavSortDesc() {
-    try { const v = localStorage.getItem(FAV_SORT_KEY); return v === null ? true : v === 'desc'; }   // 无记录→默认降序
-    catch (e) { return true; }
+    return loadRaw(FAV_SORT_KEY, 'desc') === 'desc';   // 无记录/异常→默认降序
 }
-function saveFavSortDesc(d) { try { localStorage.setItem(FAV_SORT_KEY, d ? 'desc' : 'asc'); } catch (e) { /* 忽略 */ } }
+function saveFavSortDesc(d) { saveRaw(FAV_SORT_KEY, d ? 'desc' : 'asc'); }
 let favSortDesc = loadFavSortDesc();
 const favSortBtn = document.getElementById('fav-sort');   // DOM 已就绪（脚本在 body 末尾），供渲染/交互引用
 
@@ -91,10 +90,10 @@ const EMPTY_SET_ICON = `<svg class="fav-empty-icon" viewBox="0 0 24 24" fill="no
 const FAV_KEY = 'imageviewer.favDirs';
 
 function loadFavDirs() {
-    try { return JSON.parse(localStorage.getItem(FAV_KEY)) || []; } catch (e) { return []; }
+    return loadJSON(FAV_KEY, null) || [];
 }
 function saveFavDirs(list) {
-    try { localStorage.setItem(FAV_KEY, JSON.stringify(list)); } catch (e) { /* 忽略 */ }
+    saveJSON(FAV_KEY, list);
 }
 // Windows 路径大小写不敏感：统一按小写比较，避免同目录因大小写不同被重复收藏
 function isFavDir(p) { return loadFavDirs().some(x => x.toLowerCase() === p.toLowerCase()); }
@@ -215,20 +214,36 @@ function createFavEntry(name, previewUrl, path) {
     span.textContent = name;
     li.appendChild(span);
 
-    // 黄星常驻（取消收藏入口）。用 .fav-star-slot 容器包住星：容器是 flex 子项、纵向撑满整行、
-    // 横向含右侧空隙，点击挂在容器上 → 星占的那整块右侧区域（上/下/右）都可点，星本体尺寸不变。
+    // 右侧竖列：上方黄星点击框（取消收藏入口）+ 正下方三点按钮（纯展示）。
+    // 黄星点击挂在 .fav-star-slot 整个点击框上，框内空白均可点，星本体居中且尺寸不变。
+    const sideCol = document.createElement('div');
+    sideCol.className = 'fav-side-col';
+
     const slot = document.createElement('span');
     slot.className = 'fav-star-slot';
     slot.innerHTML = STAR_ICON;
     const star = slot.querySelector('.dir-star');
     star.classList.add('faved');
-    slot.addEventListener('mousedown', (e) => e.stopPropagation());   // 星占位区不发起长按拖动
+    slot.addEventListener('mousedown', (e) => e.stopPropagation());   // 星点击框不发起长按拖动
     slot.addEventListener('click', (e) => {
         e.stopPropagation();
         const nowFaved = toggleFavorite(path);        // 黄→灰同时从收藏数据移除；灰→黄重新加入（可撤销）
         star.classList.toggle('faved', nowFaved);     // 只翻转颜色（黄/灰），不重渲染 → 行与滚动位置都不动
     });
-    li.appendChild(slot);
+    sideCol.appendChild(slot);
+
+    // 三点「更多」按钮：位于目录右下角、星星点击框正下方；无边框、灰色点，仅展示暂不接业务逻辑。
+    // 仍需拦截 mousedown/click 冒泡，避免点击它时误触行拖拽或松开进入目录。
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'fav-more-btn';
+    moreBtn.setAttribute('aria-label', '更多');
+    moreBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>`;
+    moreBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+    moreBtn.addEventListener('click', (e) => e.stopPropagation());
+    sideCol.appendChild(moreBtn);
+
+    li.appendChild(sideCol);
 
     makeFavDraggable(li, path);   // 长按拖动重排；未满长按阈值的短按 = 进入目录
     return li;
@@ -281,7 +296,7 @@ function makeFavDraggable(li, path) {
             lineEl = document.createElement('div');
             lineEl.className = 'fav-drop-line';
             dirListEl.appendChild(lineEl);
-            startAutoScroll();
+            startFavEdgeScroll();
         }, FAV_DRAG_DELAY);
 
         function positionGhost(y) {
@@ -314,11 +329,11 @@ function makeFavDraggable(li, path) {
             }
             scrollRaf = requestAnimationFrame(scrollStep);
         }
-        function startAutoScroll() { if (scrollRaf == null) scrollRaf = requestAnimationFrame(scrollStep); }
-        function stopAutoScroll() { if (scrollRaf != null) { cancelAnimationFrame(scrollRaf); scrollRaf = null; } }
+        function startFavEdgeScroll() { if (scrollRaf == null) scrollRaf = requestAnimationFrame(scrollStep); }
+        function stopFavEdgeScroll() { if (scrollRaf != null) { cancelAnimationFrame(scrollRaf); scrollRaf = null; } }
         function onUp(ev) {
             clearTimeout(timer);
-            stopAutoScroll();
+            stopFavEdgeScroll();
             document.removeEventListener('mousemove', onMove);
             document.removeEventListener('mouseup', onUp);
             window.removeEventListener('blur', onUp);
@@ -380,11 +395,20 @@ function makeFavDraggable(li, path) {
     });
 }
 
+// 目录渲染序号：快速切换目录时作废旧渲染的预热请求（只有最新一次渲染才触发预热，
+// 后端 warmup 还有最新让位双保险）。与 favRenderToken 各管各的，互不影响。
+let dirRenderSeq = 0;
+
 async function renderDirectory(dirPath, opts) {
     opts = opts || {};
+    const renderSeq = ++dirRenderSeq;
     if (!opts.tabSwitch) captureScroll();   // 切标签例外：不记录离开位置、不套用记忆
     favRenderToken++;               // 作废可能在途的收藏预取，避免它 await 回来后串画面
     const info = await MockAPI.listDirectory(dirPath);
+
+    // 清单预热：进目录即后台预热图片详情缓存（fire-and-forget，不阻塞渲染），首次点图直接命中；
+    // 旧渲染的 await 回来时序号已过期 → 不再预热，避免快速切换时给已离开的目录白扫
+    if (info.images.length && renderSeq === dirRenderSeq) MockAPI.warmupImages(info.path);
 
     dirPathEl.textContent = '';
     const pathSpan = document.createElement('span');
@@ -422,7 +446,7 @@ async function renderDirectory(dirPath, opts) {
     if (dirFilterMode === 'fav') {
         favBrowseDir = info.path;
     } else {
-        try { localStorage.setItem(STORAGE_KEY, info.path); } catch (e) { /* file:// 下异常则忽略 */ }
+        saveRaw(STORAGE_KEY, info.path);   // file:// 下异常由助手忽略
         lastRenderedDir = info.path;
     }
     viewingFavList = false;        // renderDirectory 渲染的是真实目录内容，不再是收藏清单
@@ -462,7 +486,7 @@ function createEntry(name, iconSvg, type, onClick, onDblClick, favKey) {
 }
 
 // 图片缩略图格子：固定盒子内放预览图（object-fit:contain 使长图顶高、宽图顶两侧），盒子正下方显示自然序序号（1/2/3…，非真实文件名）。
-// 缩略图由后端 /thumb 路由提供（长边≤300px JPEG）。displayIndex 缺省时回退显示真实名（兼容其它调用）。
+// 缩略图由后端 /thumb 路由提供（长边≤600px JPEG q80）。displayIndex 缺省时回退显示真实名（兼容其它调用）。
 // 单击即进入预览（与目录“单击进入”一致），按真实名定位。
 function createThumbItem(name, thumbUrl, dirPath, displayIndex) {
     const item = document.createElement('div');
@@ -491,7 +515,7 @@ function createThumbItem(name, thumbUrl, dirPath, displayIndex) {
 // 全部：显示当前目录列表（用最近渲染路径还原）；收藏：列出已收藏目录（空则占位文字）。
 function setDirFilter(mode) {
     dirFilterMode = mode;
-    try { localStorage.setItem(DIR_MODE_KEY, mode); } catch (e) { /* 忽略 */ }   // 持久化当前标签，重启后还原
+    saveRaw(DIR_MODE_KEY, mode);   // 持久化当前标签，重启后还原
     document.querySelectorAll('#dir-filter .dir-filter-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.filter === mode);
     });
@@ -518,21 +542,19 @@ function setDirFilter(mode) {
 // pywebview 的 js_api 在页面加载后才注入，必须等待 pywebviewready 事件
 function initSidebar() {
     // 恢复上次关闭时所处的标签（全部/收藏）；默认「全部」。
-    let savedMode = 'all';
-    try { savedMode = localStorage.getItem(DIR_MODE_KEY) === 'fav' ? 'fav' : 'all'; } catch (e) { /* 忽略 */ }
+    const savedMode = loadRaw(DIR_MODE_KEY, 'all') === 'fav' ? 'fav' : 'all';
     if (savedMode === 'fav') {
         dirFilterMode = 'fav';
         // 预备「全部」标签的还原目标：启动即进收藏时 lastRenderedDir 仍为初始 null，会让「全部」按钮
         // 因 `else if (lastRenderedDir !== null)` 不成立而无反应；这里从持久化的上次目录补上，保证切回可用。
-        try { lastRenderedDir = localStorage.getItem(STORAGE_KEY) ?? DRIVE_ROOT; } catch (e) { lastRenderedDir = DRIVE_ROOT; }
+        lastRenderedDir = loadRaw(STORAGE_KEY, DRIVE_ROOT);
         document.querySelectorAll('#dir-filter .dir-filter-btn').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.filter === 'fav');
         });
         renderFavList();          // 显示收藏清单（favBrowseDir 不持久化，启动回到清单本身）
         return;
     }
-    let initialDir = DRIVE_ROOT;
-    try { initialDir = localStorage.getItem(STORAGE_KEY) ?? DRIVE_ROOT; } catch (e) { /* 忽略 */ }
+    const initialDir = loadRaw(STORAGE_KEY, DRIVE_ROOT);
     renderDirectory(initialDir);
 }
 
@@ -545,9 +567,9 @@ if (window.pywebview) {
 
 // ===== 侧栏默认宽度：按缩略图盒子宽 × 列数算“刚好容纳 N 列” =====
 // 公式：默认宽 = thumb-w × 列数 + (列数-3)×gap + 62。其中 62 = 左右 padding + 2 条列间距 + 纵向滚动条 + 少量余量（列数=3 时与旧版逐像素一致）。
-// 列数取 window.sidebarColCount（main.js 启动恢复 + 点「保存」更新），取不到回退 3。
+// 列数取 window.sidebarColCount（settings.js 启动恢复 + 点「保存」更新），取不到回退 3。
 // 算完写回内联 --sidebar-width；CSS :root 里的 --sidebar-width 仅作取不到 thumb-w 时的回退值。
-// 全局函数：启动调一次；main.js 切换缩略图尺寸档 / 列数（点「保存」）后也调它，让侧栏宽度实时跟随重算。
+// 全局函数：启动调一次；settings.js 切换缩略图尺寸档 / 列数（点「保存」）后也调它，让侧栏宽度实时跟随重算。
 function refitSidebarWidth() {
     const cols = window.sidebarColCount | 0;   // 生效列数：0=手动，1~8=数字档
     const maxW = document.getElementById('app').clientWidth * 0.5;   // 上限取 app 宽的 50%（与拖拽同基准）
@@ -569,7 +591,7 @@ function sidebarMinWidthPx() {
     const tw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--thumb-w'));
     return isNaN(tw) ? 175 : tw + 55;
 }
-refitSidebarWidth();   // 启动算一次（main.js 已先行把 --thumb-w 恢复为持久化档位）
+refitSidebarWidth();   // 启动算一次（settings.js 已先行把 --thumb-w 恢复为持久化档位）
 
 // ===== 侧栏宽度可拖拽调节 =====
 // 只改写根上的 --sidebar-width（工具栏/页码/悬浮滚动条/图片区都引用它，会自动跟随）。

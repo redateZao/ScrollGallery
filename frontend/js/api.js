@@ -1,6 +1,6 @@
 // ===== 真实后端 API 桥接 =====
 // 通过 pywebview js_api 调用 Python 后端。
-// 保留 MockAPI 变量名，main.js / sidebar.js 调用代码无需修改。
+// 保留 MockAPI 变量名，各模块（viewer.js / sidebar.js 等）调用代码无需修改。
 
 const MockAPI = {
     /**
@@ -18,5 +18,16 @@ const MockAPI = {
      */
     async listDirectory(dirPath) {
         return await window.pywebview.api.list_directory(dirPath);
+    },
+
+    /**
+     * 预热目录的图片清单缓存（侧栏进目录时后台调用，fire-and-forget）。
+     * 使首次点图直接命中后端缓存，消除全量扫描延迟；失败静默（点击路径会自行扫描）。
+     */
+    warmupImages(dirPath) {
+        try {
+            const p = window.pywebview.api.warmup_images(dirPath);
+            if (p && p.catch) p.catch(() => {});
+        } catch (e) { /* 桥接未就绪等异常不影响侧栏渲染 */ }
     },
 };
