@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="css/03-overlays.css">
     <link rel="stylesheet" href="css/04-panels.css">
     <link rel="stylesheet" href="css/05-sidebar-nav.css">
+    <link rel="stylesheet" href="css/06-tags.css">
 </head>
 <body>
     <div id="app">
@@ -212,6 +213,35 @@
             </div>
         </div>
 
+        <!-- 标签管理面板：屏幕居中弹出（标签数据与逻辑见 js/tags.js） -->
+        <div id="tag-manager-overlay">
+            <div id="tag-manager-panel">
+                <div id="tag-manager-header">
+                    <span class="tag-manager-title">标签管理</span>
+                    <button id="tag-manager-close" type="button" aria-label="关闭">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                            <line x1="18" y1="6" x2="6" y2="18"></line>
+                            <line x1="6" y1="6" x2="18" y2="18"></line>
+                        </svg>
+                    </button>
+                </div>
+                <div id="tag-list-area">
+                    <div id="tag-list-grid"></div>
+                    <div id="tag-empty-hint">尚未创建任何标签</div>
+                </div>
+                <div id="tag-create-section">
+                    <div class="tag-create-row">
+                        <label class="tag-form-label" for="tag-name-input">标签名：</label>
+                        <input id="tag-name-input" type="text" autocomplete="off" maxlength="30" placeholder="输入标签名称">
+                        <label class="tag-form-label" for="tag-color-btn">标签颜色：</label>
+                        <button id="tag-color-btn" type="button" aria-label="标签颜色"></button>
+                        <button id="tag-create-btn" type="button">创建</button>
+                    </div>
+                    <div id="tag-create-hint"></div>
+                </div>
+            </div>
+        </div>
+
         <!-- 进度条弹窗：单击图片中间下方区弹出（出现动画同设置/快捷键面板） -->
         <div id="page-jump">
             <div id="page-jump-label">
@@ -251,6 +281,7 @@
     <script src="js/viewer.js"></script>
     <script src="js/input.js"></script>
     <script src="js/settings.js"></script>
+    <script src="js/tags.js"></script>
     <script src="js/sidebar.js"></script>
 </body>
 </html>

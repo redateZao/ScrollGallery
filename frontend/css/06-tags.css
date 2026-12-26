@@ -1,0 +1,261 @@
+/* 06-tags.css —— 标签系统样式：标签管理居中弹窗 / 4×3 标签网格与 chip / 创建区 / 色板弹层 */
+
+/* ===== 标签管理弹窗遮罩与面板：外观、动效与「快捷键和其它设置」面板一致 ===== */
+#tag-manager-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease;
+}
+#tag-manager-overlay.open {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+#tag-manager-panel {
+    width: calc(600px + var(--font-offset) * 20); /* 容纳 4 列标签 chip；随字号加宽 */
+    max-width: 92vw;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 20px 24px 24px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    transform: translateY(10px) scale(0.98);
+    transition: transform 0.18s ease;
+}
+#tag-manager-overlay.open #tag-manager-panel {
+    transform: translateY(0) scale(1);
+}
+
+#tag-manager-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 20px;
+}
+.tag-manager-title {
+    font-size: calc(17px + var(--font-offset));
+    font-weight: 600;
+    color: var(--text-primary);
+    user-select: none;
+}
+#tag-manager-close {
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+#tag-manager-close:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+}
+#tag-manager-close svg {
+    width: 18px;
+    height: 18px;
+}
+
+/* ===== 标签网格：横排 4 个 × 竖排 3 行 = 最多 12 个位置（高度预留满 3 行，增删标签面板不跳动） ===== */
+#tag-list-area {
+    position: relative;
+    height: calc((34px + var(--font-offset)) * 3 + 20px); /* 3 行 chip 高 + 2 条 10px 行间距 */
+}
+#tag-list-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: calc(34px + var(--font-offset));
+    gap: 10px;
+    align-content: start;
+    height: 100%;
+}
+#tag-empty-hint {
+    position: absolute;
+    inset: 0;
+    display: none;                 /* 无标签时由 JS 置 flex */
+    align-items: center;
+    justify-content: center;
+    color: #8c8c8c;
+    font-size: calc(14px + var(--font-offset));
+    user-select: none;
+    pointer-events: none;
+}
+
+/* 标签 chip：背景色 + 文字色由 JS 内联写入（文字色按背景亮度自动取深/浅保证可读）；超长省略号截断 */
+.tag-chip {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: calc(34px + var(--font-offset));
+    padding: 0 5px 0 12px;
+    border-radius: 6px;
+    user-select: none;
+}
+.tag-chip-name {
+    flex: 1 1 auto;
+    min-width: 0;                  /* flex 子项不设 min-width:0 无法触发 ellipsis */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: calc(13px + var(--font-offset));
+    line-height: 1.2;
+}
+.tag-chip-del {
+    flex-shrink: 0;
+    width: calc(22px + var(--font-offset) * 0.5);
+    height: calc(22px + var(--font-offset) * 0.5);
+    margin-left: 4px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;                /* 叉号与标签文字同色 */
+    opacity: 0.7;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 0.15s ease, background 0.15s ease;
+}
+.tag-chip-del:hover {
+    opacity: 1;
+    background: rgba(0, 0, 0, 0.18);
+}
+.tag-chip-del svg {
+    width: 14px;
+    height: 14px;
+}
+
+/* ===== 创建标签区域 ===== */
+#tag-create-section {
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-color);
+}
+.tag-create-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.tag-form-label {
+    color: var(--text-primary);
+    font-size: calc(14px + var(--font-offset));
+    white-space: nowrap;
+    user-select: none;
+}
+#tag-name-input {
+    flex: 1 1 150px;
+    min-width: 110px;
+    height: calc(32px + var(--font-offset));
+    padding: 0 10px;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: calc(14px + var(--font-offset));
+}
+#tag-name-input::placeholder {
+    color: #6f6f6f;
+}
+#tag-name-input:focus {
+    border-color: #4a6fa5;
+}
+
+/* 选色按钮：纯色块按钮，背景即当前选中色，点击展开色板 */
+#tag-color-btn {
+    flex-shrink: 0;
+    width: calc(42px + var(--font-offset) * 2);
+    height: calc(32px + var(--font-offset));
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: filter 0.15s ease;
+}
+#tag-color-btn:hover {
+    filter: brightness(1.12);
+}
+
+#tag-create-btn {
+    flex-shrink: 0;
+    height: calc(32px + var(--font-offset));
+    padding: 0 18px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: #4a6fa5;
+    color: #ffffff;
+    font-family: inherit;
+    font-size: calc(14px + var(--font-offset));
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease;
+}
+#tag-create-btn:hover {
+    background: #5880ba;
+}
+#tag-create-btn:active {
+    background: #3d5d8c;
+}
+
+/* 提示行：平时显示 已创建 n / 12（淡灰），校验失败显示红字；保留固定最小高度避免提示出现/消失时抖动 */
+#tag-create-hint {
+    margin-top: 8px;
+    min-height: calc(18px + var(--font-offset));
+    font-size: calc(12px + var(--font-offset));
+    line-height: 1.4;
+    color: #8c8c8c;
+    user-select: none;
+}
+#tag-create-hint.error {
+    color: #e08282;
+}
+
+/* ===== 颜色选择色板小弹层（挂 body 下 fixed 定位，避开面板 transform 与 overflow 裁剪） ===== */
+#tag-color-pop {
+    position: fixed;
+    z-index: 80;
+    display: none;                 /* 打开时 JS 置 grid */
+    grid-template-columns: repeat(4, 30px);
+    gap: 8px;
+    padding: 10px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+#tag-color-pop.open {
+    display: grid;
+}
+.tag-swatch {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: transform 0.1s ease;
+}
+.tag-swatch:hover {
+    transform: scale(1.08);
+}
+.tag-swatch.selected {
+    box-shadow: 0 0 0 2px #ffffff;
+}

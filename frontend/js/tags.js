@@ -1,0 +1,300 @@
+// tags.js —— 标签系统：数据模型（CRUD / 上限 12 / 同名判重 / localStorage 持久化）与标签管理居中面板
+// 依赖：storage.js 的 loadJSON / saveJSON（本文件在 sidebar.js 之前装载，供「创建或管理标签」按钮调用）。
+
+const TAG_STORAGE_KEY = 'imageviewer.tags';
+const TAG_MAX_COUNT = 12;   // 标签网格 4 列 × 3 行 = 12 个上限
+
+const TAG_DEFAULT_COLOR = '#7F7F7F';   // 默认标签颜色（灰）
+
+// 预设标签色板（8 色，4 列 × 2 行）：文字颜色由 tagTextColor 自动适配
+const TAG_PRESET_COLORS = [
+    '#ED1C24', '#FFC90E', '#FF7F27', '#22B14C',
+    '#00A2E8', '#3F48CC', '#A349A4', '#FFFFFF',
+];
+
+// 标签文字色：纯白底用灰色字体；灰/橙/绿底显式用白色字体；其余按 WCAG 相对亮度浅底深字、深底白字
+function tagTextColor(hex) {
+    const h = String(hex || '').replace('#', '').toLowerCase();
+    if (h === 'ffffff') return '#333333';
+    if (h === '7f7f7f' || h === 'ff7f27' || h === '22b14c') return '#f5f5f5';
+    if (h.length !== 6) return '#f5f5f5';
+    const channel = (i) => {
+        const v = parseInt(h.slice(i, i + 2), 16) / 255;
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    const L = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+    return L > 0.32 ? '#262626' : '#f5f5f5';
+}
+
+// ===== 标签数据模型（独立持久化于 localStorage；后续「给目录分配标签」直接复用这几个函数） =====
+function getTags() {
+    const raw = loadJSON(TAG_STORAGE_KEY, []);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(t => t && typeof t.name === 'string' && t.name.trim())
+        .slice(0, TAG_MAX_COUNT)
+        .map(t => ({ name: t.name.trim(), color: typeof t.color === 'string' ? t.color : TAG_DEFAULT_COLOR }));
+}
+function saveTags(list) {
+    saveJSON(TAG_STORAGE_KEY, list);
+}
+// 同名判定：去首尾空白、忽略英文字母大小写（避免 Work / work 混淆）
+function findTagByName(list, name) {
+    const key = name.trim().toLowerCase();
+    return list.find(t => t.name.toLowerCase() === key) || null;
+}
+function createTag(name, color) {
+    const clean = String(name || '').trim();
+    const list = getTags();
+    if (!clean) return { ok: false, reason: '请输入标签名称' };
+    if (list.length >= TAG_MAX_COUNT) return { ok: false, reason: `标签数量已达上限（${TAG_MAX_COUNT} 个），无法继续创建` };
+    if (findTagByName(list, clean)) return { ok: false, reason: '标签名已存在，不能重复创建' };
+    list.push({ name: clean, color: color || TAG_DEFAULT_COLOR });
+    saveTags(list);
+    return { ok: true };
+}
+function deleteTag(name) {
+    const target = findTagByName(getTags(), name);
+    if (!target) return false;
+    saveTags(getTags().filter(t => t.name !== target.name));
+    // 同步从所有目录的已选标签中移除该标签，避免目录上残留标签池已不存在的孤儿标签
+    const map = loadDirTagsMap();
+    let changed = false;
+    Object.keys(map).forEach(k => {
+        const next = map[k].filter(n => n.toLowerCase() !== target.name.toLowerCase());
+        if (next.length !== map[k].length) { map[k] = next; changed = true; }
+    });
+    if (changed) saveDirTagsMap(map);
+    notifyTagsChanged();
+    return true;
+}
+
+// ===== 目录 ↔ 标签 分配关系（按目录路径关联；Windows 路径大小写不敏感，统一小写键） =====
+const DIR_TAGS_STORAGE_KEY = 'imageviewer.dirTags';
+
+function dirTagsKey(path) {
+    return String(path || '').toLowerCase();
+}
+function loadDirTagsMap() {
+    const raw = loadJSON(DIR_TAGS_STORAGE_KEY, {});
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const clean = {};
+    Object.keys(raw).forEach(k => {
+        if (Array.isArray(raw[k])) clean[k] = raw[k].filter(n => typeof n === 'string');
+    });
+    return clean;
+}
+function saveDirTagsMap(map) {
+    saveJSON(DIR_TAGS_STORAGE_KEY, map);
+}
+function notifyTagsChanged() {
+    window.dispatchEvent(new CustomEvent('tagschanged'));
+}
+// 目录已选中的标签定义数组（按标签池顺序返回 [{name, color}]，自动忽略已被删除的标签名）
+function getTagDefsForDir(path) {
+    const names = loadDirTagsMap()[dirTagsKey(path)] || [];
+    if (!names.length) return [];
+    const lower = names.map(n => n.toLowerCase());
+    return getTags().filter(t => lower.includes(t.name.toLowerCase()));
+}
+// 切换目录是否拥有某标签 → 返回切换后是否拥有
+function toggleTagForDir(path, name) {
+    const key = dirTagsKey(path);
+    const map = loadDirTagsMap();
+    const arr = (map[key] || []).slice();
+    const idx = arr.findIndex(n => n.toLowerCase() === name.toLowerCase());
+    let has;
+    if (idx === -1) { arr.push(name); has = true; }
+    else { arr.splice(idx, 1); has = false; }
+    if (arr.length) map[key] = arr; else delete map[key];
+    saveDirTagsMap(map);
+    return has;
+}
+
+// ===== 标签管理面板 DOM 引用 =====
+const tagManagerOverlay = document.getElementById('tag-manager-overlay');
+const tagListGrid = document.getElementById('tag-list-grid');
+const tagEmptyHint = document.getElementById('tag-empty-hint');
+const tagNameInput = document.getElementById('tag-name-input');
+const tagColorBtn = document.getElementById('tag-color-btn');
+const tagCreateBtn = document.getElementById('tag-create-btn');
+const tagCreateHint = document.getElementById('tag-create-hint');
+
+let tagDraftColor = TAG_DEFAULT_COLOR;   // 当前选中的标签颜色（初始为默认色 #7F7F7F）
+
+// 色板小弹层（挂 body 下 fixed 定位，避免受面板 transform/overflow 影响）
+const tagColorPop = document.createElement('div');
+tagColorPop.id = 'tag-color-pop';
+TAG_PRESET_COLORS.forEach(color => {
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'tag-swatch';
+    sw.style.background = color;
+    sw.dataset.color = color;
+    sw.title = color;
+    sw.addEventListener('click', (e) => {
+        e.stopPropagation();
+        tagDraftColor = color;
+        syncTagColorBtn();
+        tagColorPop.querySelectorAll('.tag-swatch').forEach(el => el.classList.toggle('selected', el.dataset.color === color));
+        closeTagColorPop();
+    });
+    tagColorPop.appendChild(sw);
+});
+document.body.appendChild(tagColorPop);
+
+function syncTagColorBtn() {
+    tagColorBtn.style.background = tagDraftColor;
+}
+
+function openTagColorPop() {
+    tagColorPop.querySelectorAll('.tag-swatch').forEach(el => {
+        el.classList.toggle('selected', el.dataset.color.toLowerCase() === tagDraftColor.toLowerCase());
+    });
+    tagColorPop.classList.add('open');
+    const r = tagColorBtn.getBoundingClientRect();
+    const pw = tagColorPop.offsetWidth;
+    const ph = tagColorPop.offsetHeight;
+    // 默认弹在选色按钮下方；右缘超出视口则左移对齐，下方不够则翻上方
+    let left = Math.round(r.right - pw);
+    let top = Math.round(r.bottom + 6);
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, Math.round(r.top - ph - 6));
+    tagColorPop.style.left = Math.max(8, Math.min(left, window.innerWidth - pw - 8)) + 'px';
+    tagColorPop.style.top = top + 'px';
+}
+function closeTagColorPop() {
+    tagColorPop.classList.remove('open');
+}
+function isTagColorPopOpen() {
+    return tagColorPop.classList.contains('open');
+}
+
+tagColorBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isTagColorPopOpen()) closeTagColorPop();
+    else openTagColorPop();
+});
+
+// 点击色板外任意位置收起色板（捕获阶段判断，不拦截正常点击）
+window.addEventListener('mousedown', (e) => {
+    if (!isTagColorPopOpen()) return;
+    if (!tagColorPop.contains(e.target) && e.target !== tagColorBtn && !tagColorBtn.contains(e.target)) {
+        closeTagColorPop();
+    }
+}, true);
+
+// ===== 标签列表渲染与删除 =====
+const TAG_CHIP_DEL_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg>`;
+
+function renderTagList() {
+    const list = getTags();
+    tagListGrid.innerHTML = '';
+    tagEmptyHint.style.display = list.length ? 'none' : 'flex';
+    list.forEach(tag => {
+        const chip = document.createElement('div');
+        chip.className = 'tag-chip';
+        chip.style.background = tag.color;
+        chip.style.color = tagTextColor(tag.color);
+        chip.title = tag.name;   // 省略号截断时悬停可看全名
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'tag-chip-name';
+        nameEl.textContent = tag.name;
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'tag-chip-del';
+        delBtn.setAttribute('aria-label', '删除标签');
+        delBtn.innerHTML = TAG_CHIP_DEL_ICON;
+        delBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            deleteTag(tag.name);   // 直接删除，无二次确认
+            renderTagList();
+            refreshTagCreateHint();
+        });
+
+        chip.append(nameEl, delBtn);
+        tagListGrid.appendChild(chip);
+    });
+}
+
+// 提示行：默认淡灰计数；有具体原因（重名/空名/达上限）时红字提示
+function refreshTagCreateHint(overrideMsg) {
+    const count = getTags().length;
+    tagCreateHint.classList.remove('error');
+    if (overrideMsg) {
+        tagCreateHint.textContent = overrideMsg;
+        tagCreateHint.classList.add('error');
+        return;
+    }
+    const name = tagNameInput.value.trim();
+    if (name && findTagByName(getTags(), name)) {
+        tagCreateHint.textContent = '标签名已存在，不能重复创建';
+        tagCreateHint.classList.add('error');
+        return;
+    }
+    if (count >= TAG_MAX_COUNT) {
+        tagCreateHint.textContent = `标签数量已达上限（${TAG_MAX_COUNT} 个），无法继续创建`;
+        tagCreateHint.classList.add('error');
+        return;
+    }
+    tagCreateHint.textContent = `已创建 ${count} / ${TAG_MAX_COUNT}`;
+}
+
+function attemptCreateTag() {
+    const result = createTag(tagNameInput.value, tagDraftColor);
+    if (!result.ok) {
+        refreshTagCreateHint(result.reason);
+        return;
+    }
+    tagNameInput.value = '';
+    renderTagList();
+    refreshTagCreateHint();
+}
+
+tagCreateBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    attemptCreateTag();
+});
+tagNameInput.addEventListener('input', () => refreshTagCreateHint());
+
+// ===== 面板开关与全局按键隔离 =====
+function openTagManagerPanel() {
+    syncTagColorBtn();
+    closeTagColorPop();
+    tagNameInput.value = '';
+    renderTagList();
+    refreshTagCreateHint();
+    tagManagerOverlay.classList.add('open');
+    setTimeout(() => { if (tagManagerOverlay.classList.contains('open')) tagNameInput.focus(); }, 60);
+}
+
+function closeTagManagerPanel() {
+    closeTagColorPop();
+    tagManagerOverlay.classList.remove('open');
+}
+
+document.getElementById('tag-manager-close').addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeTagManagerPanel();
+});
+
+// 点击遮罩空白处关闭（与快捷键面板一致）
+tagManagerOverlay.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (e.target === tagManagerOverlay) closeTagManagerPanel();
+});
+
+// 面板打开期间：在 window 捕获阶段截住按键，阻止 input.js 的全局单键快捷键误触（翻页/侧栏/全屏等）；
+// 只 stopPropagation 不 preventDefault → 输入框打字、退格、方向键完全不受影响；Esc 分层关闭色板/面板，Enter 直接创建。
+window.addEventListener('keydown', (e) => {
+    if (!tagManagerOverlay.classList.contains('open')) return;
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        if (isTagColorPopOpen()) closeTagColorPop();
+        else closeTagManagerPanel();
+    } else if (e.key === 'Enter' && !isTagColorPopOpen()) {
+        e.preventDefault();
+        attemptCreateTag();
+    }
+}, true);

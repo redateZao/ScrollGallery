@@ -22,6 +22,7 @@ datas = [
     ('frontend/css/03-overlays.css', 'frontend/css'),
     ('frontend/css/04-panels.css', 'frontend/css'),
     ('frontend/css/05-sidebar-nav.css', 'frontend/css'),
+    ('frontend/css/06-tags.css', 'frontend/css'),
     ('frontend/js/api.js', 'frontend/js'),
     ('frontend/js/storage.js', 'frontend/js'),
     ('frontend/js/playback.js', 'frontend/js'),
@@ -29,6 +30,7 @@ datas = [
     ('frontend/js/viewer.js', 'frontend/js'),
     ('frontend/js/input.js', 'frontend/js'),
     ('frontend/js/settings.js', 'frontend/js'),
+    ('frontend/js/tags.js', 'frontend/js'),
     ('frontend/js/sidebar.js', 'frontend/js'),
     ('frontend/idle.png', 'frontend'),   # 空态提示图（未选图时显示在“单击图片开始浏览”上方；因 images/ 未被 git 跟踪，改放 frontend 根）
 ]

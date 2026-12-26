@@ -135,6 +135,7 @@ function openDir(path) {
 
 // 渲染「收藏」列表：每行 [预览图] 目录名（预览图取该收藏目录自然排序首图）；异步并发拉取，空则占位文字
 async function renderFavList(opts) {
+    closeFavTagPanel();   // 重渲染会替换列表行，先收起可能悬在旧行上的标签面板
     opts = opts || {};
     if (!opts.tabSwitch) captureScroll();   // 记录离开视图的滚动位置（此刻旧内容仍在，读得到）
     const token = ++favRenderToken;         // 本次渲染令牌；若 await 期间又发起别的渲染则作废
@@ -209,10 +210,19 @@ function createFavEntry(name, previewUrl, path) {
     }
     li.appendChild(thumb);
 
+    // 中部容器：固定 5 行行高（与预览图等高）。无标签时名字最多 5 行居中；有标签时名字最多 4 行、标签钉在第 5 行
+    const body = document.createElement('div');
+    body.className = 'fav-body';
+    const textWrap = document.createElement('div');
+    textWrap.className = 'fav-text-wrap';
     const span = document.createElement('span');
     span.className = 'dir-name';
     span.textContent = name;
-    li.appendChild(span);
+    textWrap.appendChild(span);
+    const tagsRow = document.createElement('div');
+    tagsRow.className = 'fav-item-tags';
+    body.append(textWrap, tagsRow);
+    li.appendChild(body);
 
     // 右侧竖列：上方黄星点击框（取消收藏入口）+ 正下方三点按钮（纯展示）。
     // 黄星点击挂在 .fav-star-slot 整个点击框上，框内空白均可点，星本体居中且尺寸不变。
@@ -232,22 +242,196 @@ function createFavEntry(name, previewUrl, path) {
     });
     sideCol.appendChild(slot);
 
-    // 三点「更多」按钮：位于目录右下角、星星点击框正下方；无边框、灰色点，仅展示暂不接业务逻辑。
-    // 仍需拦截 mousedown/click 冒泡，避免点击它时误触行拖拽或松开进入目录。
+    // 三点「更多」按钮：位于目录右下角、星星点击框正下方；无边框、灰色点。
+    // 点击弹出标签选择迷你面板；仍需拦截 mousedown/click 冒泡，避免误触行拖拽或松开进入目录。
     const moreBtn = document.createElement('button');
     moreBtn.type = 'button';
     moreBtn.className = 'fav-more-btn';
-    moreBtn.setAttribute('aria-label', '更多');
+    moreBtn.setAttribute('aria-label', '选择标签');
     moreBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>`;
     moreBtn.addEventListener('mousedown', (e) => e.stopPropagation());
-    moreBtn.addEventListener('click', (e) => e.stopPropagation());
+    moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleFavTagPanel(li, moreBtn);
+    });
     sideCol.appendChild(moreBtn);
 
     li.appendChild(sideCol);
 
+    syncFavEntryTags(li);          // 按已保存的标签分配渲染第 5 行标签（无标签则保持原 5 行文字布局）
     makeFavDraggable(li, path);   // 长按拖动重排；未满长按阈值的短按 = 进入目录
     return li;
 }
+
+// 把目录当前拥有的标签渲染到该行的第 5 行（标签纯展示无叉号；颜色/字色与标签管理一致）
+function syncFavEntryTags(li) {
+    const body = li.querySelector('.fav-body');
+    const row = li.querySelector('.fav-item-tags');
+    if (!body || !row) return;
+    const tags = getTagDefsForDir(li.dataset.favPath);
+    row.innerHTML = '';
+    body.classList.toggle('has-tags', tags.length > 0);
+    tags.forEach(t => {
+        const chip = document.createElement('span');
+        chip.className = 'fav-item-tag-chip';
+        chip.style.background = t.color;
+        chip.style.color = tagTextColor(t.color);
+        chip.textContent = t.name;
+        chip.title = t.name;      // 省略号截断时悬停看全名（点击仍冒泡到行，正常进入目录）
+        row.appendChild(chip);
+    });
+}
+
+// 标签池变动（如删除标签）时局部刷新所有收藏行的标签显示：不重建行、不重拉图、不动滚动位置
+function refreshAllFavRowTags() {
+    dirListEl.querySelectorAll('.fav-item').forEach(syncFavEntryTags);
+}
+window.addEventListener('tagschanged', refreshAllFavRowTags);
+
+// ===== 收藏行三点「选择标签」迷你弹出面板 =====
+// 单例面板挂在 #app 下（fixed 定位），避开 #sidebar 的 overflow:hidden 与 #sidebar-content 的滚动裁剪。
+// 位置：面板右边缘对齐目录行（li）右边缘；顶边在三点按钮下方，落在按钮的左下方。
+// 列出标签池中已创建的真实标签（彩色 chip、尾部无叉号），点击即切换当前目录是否贴该标签；无标签显示空态。
+const favTagPanel = document.createElement('div');
+favTagPanel.id = 'fav-tag-panel';
+favTagPanel.innerHTML = `<div class="fav-tag-list"></div>` +
+    `<button type="button" class="fav-tag-manage-btn">创建或管理标签</button>`;
+document.getElementById('app').appendChild(favTagPanel);
+const favTagListEl = favTagPanel.querySelector('.fav-tag-list');
+
+// 按当前标签池渲染迷你面板的可选项（path = 当前行目录路径）
+function renderFavTagPanelList(rowEl) {
+    const path = rowEl.dataset.favPath;
+    const tags = getTags();
+    favTagListEl.innerHTML = '';
+    if (!tags.length) {
+        const empty = document.createElement('div');
+        empty.className = 'fav-tag-empty';
+        empty.textContent = '尚未创建任何标签';
+        favTagListEl.appendChild(empty);
+        return;
+    }
+    const selectedLower = getTagDefsForDir(path).map(t => t.name.toLowerCase());
+    tags.forEach(t => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'fav-tag-pick' + (selectedLower.includes(t.name.toLowerCase()) ? ' selected' : '');
+        item.style.setProperty('--tag-bg', t.color);
+        item.style.setProperty('--tag-fg', tagTextColor(t.color));
+
+        const label = document.createElement('span');
+        label.className = 'fav-tag-pick-name';
+        label.textContent = t.name;
+        item.title = t.name;
+        item.appendChild(label);
+
+        // 右侧白色对勾：仅选中态可见（未选中保留占位不跳动），父级不用 filter，对勾保持原生纯白
+        const check = document.createElement('span');
+        check.className = 'fav-tag-check';
+        check.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+        item.appendChild(check);
+
+        item.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const nowHas = toggleTagForDir(path, t.name);   // 持久化切换目录 ↔ 标签关系
+            item.classList.toggle('selected', nowHas);      // 选中描边反馈
+            syncFavEntryTags(rowEl);                        // 目录行第 5 行实时更新显示，面板保持打开可连续选
+        });
+        favTagListEl.appendChild(item);
+    });
+}
+
+let favTagPanelRow = null;   // 当前面板锚定的目录行 li
+let favTagPanelBtn = null;   // 当前触发面板的那个三点按钮
+
+function closeFavTagPanel() {
+    favTagPanel.classList.remove('open');
+    if (favTagPanelBtn) favTagPanelBtn.classList.remove('open');
+    favTagPanelRow = null;
+    favTagPanelBtn = null;
+}
+
+function toggleFavTagPanel(rowEl, btnEl) {
+    // 再次点击同一行的三点按钮：收起
+    if (favTagPanel.classList.contains('open') && favTagPanelRow === rowEl) {
+        closeFavTagPanel();
+        return;
+    }
+    favTagPanelRow = rowEl;
+    if (favTagPanelBtn) favTagPanelBtn.classList.remove('open');
+    favTagPanelBtn = btnEl;
+    btnEl.classList.add('open');
+    renderFavTagPanelList(rowEl);   // 先渲染真实标签列表再量高度定位，保证面板高度准确
+
+    const rowRect = rowEl.getBoundingClientRect();
+    const btnRect = btnEl.getBoundingClientRect();
+    const panelW = favTagPanel.offsetWidth;
+    const panelH = favTagPanel.offsetHeight;
+
+    // 右缘对齐目录行右缘 → 面板主体自然落在三点按钮左侧（左下方）
+    let left = Math.round(rowRect.right - panelW);
+    let top = Math.round(btnRect.bottom + 4);
+    // 兜底防出屏：仅当点在窗口最底部、下方放不下时才翻到按钮上方；左缘也不越出视口
+    if (top + panelH > window.innerHeight - 8) {
+        const above = Math.round(btnRect.top - panelH - 4);
+        top = above >= 8 ? above : Math.max(8, window.innerHeight - panelH - 8);
+    }
+    left = Math.max(8, left);
+    favTagPanel.style.left = left + 'px';
+    favTagPanel.style.top = top + 'px';
+    favTagPanel.classList.add('open');
+}
+
+// 面板内部点击不外泄（不触发 document 外部关闭，也不冒泡到行/全局）
+favTagPanel.addEventListener('mousedown', (e) => e.stopPropagation());
+favTagPanel.addEventListener('click', (e) => e.stopPropagation());
+// 标签项事件在 renderFavTagPanelList 中按个绑定（面板内部 mousedown/click 均已拦冒泡）
+// 「创建或管理标签」：先收起三点迷你面板，再弹出屏幕居中的「标签管理」面板
+favTagPanel.querySelector('.fav-tag-manage-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeFavTagPanel();
+    openTagManagerPanel();
+});
+
+// 面板外部点击「只收面板、不触发落点动作」：在 window 捕获阶段（早于一切目标监听器）
+// 拦下左键 mousedown 并关闭面板；紧随这次按下产生的 click（mouseup 后几十 ms 才派发，故用 500ms 时间窗配对）
+// 也在捕获阶段吞掉，从而不会误进入目录 / 切换标签 / 点星 / 翻页，也不会启动行的长按拖动计时。
+let favTagClosedAt = 0;
+window.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || !favTagPanel.classList.contains('open')) return;
+    if (favTagPanel.contains(e.target)) return;   // 点在面板内部：正常放行
+    favTagClosedAt = performance.now();
+    closeFavTagPanel();
+    e.preventDefault();
+    e.stopPropagation();
+}, true);
+window.addEventListener('click', (e) => {
+    if (performance.now() - favTagClosedAt < 500) {
+        favTagClosedAt = 0;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+    }
+    // 兜底（如键盘触发的非鼠标 click）：面板仍开着且点在面板外 → 收面板并拦截
+    if (favTagPanel.classList.contains('open') && !favTagPanel.contains(e.target)) {
+        closeFavTagPanel();
+        e.preventDefault();
+        e.stopPropagation();
+    }
+}, true);
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && favTagPanel.classList.contains('open')) closeFavTagPanel();
+});
+if (sidebarContentEl) sidebarContentEl.addEventListener('scroll', closeFavTagPanel, { passive: true });
+window.addEventListener('resize', closeFavTagPanel);
+// 侧栏收起（含快捷键收起）时收起面板
+(function watchSidebarCollapseForTagPanel() {
+    const sidebarEl = document.getElementById('sidebar');
+    if (!sidebarEl) return;
+    new MutationObserver(() => {
+        if (sidebarEl.classList.contains('collapsed')) closeFavTagPanel();
+    }).observe(sidebarEl, { attributes: true, attributeFilter: ['class'] });
+})();
 
 // ===== 收藏清单「长按拖动重排」 =====
 // 交互链：按下整行 → 满 FAV_DRAG_DELAY = “拾起”：原行高亮留槽（拾起后再移动鼠标也不中断），
@@ -400,6 +584,7 @@ function makeFavDraggable(li, path) {
 let dirRenderSeq = 0;
 
 async function renderDirectory(dirPath, opts) {
+    closeFavTagPanel();   // 视图切换/重渲染前收起标签弹出面板
     opts = opts || {};
     const renderSeq = ++dirRenderSeq;
     if (!opts.tabSwitch) captureScroll();   // 切标签例外：不记录离开位置、不套用记忆

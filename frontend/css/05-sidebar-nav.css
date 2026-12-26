@@ -236,16 +236,20 @@
 .fav-item {
     align-items: center;                                  /* 名字相对预览图垂直居中（覆盖 .dir-item 的 flex-start） */
     font-size: calc(14px + var(--font-offset));           /* 收藏名比「全部」(基准14px) 大 2px；仍随字号缩放 */
-    /* 单行行高 = 收藏字号 × 1.2857（与 .dir-name 行高比一致）；预览图高 = 5 倍此值，名字最多 5 行 */
+    /* 单行行高 = 收藏字号 × 1.2857（与 .dir-name 行高比一致）；文字区占 4 倍此行高 */
     --fav-line-h: calc((14px + var(--font-offset)) * 1.2857);
+    /* 第 5 行标签行专用行高：足以容纳与目录同字号的标签 chip */
+    --fav-tag-h: calc(26px + var(--font-offset));
+    /* 统一行内容总高 = 4 行文字高 + 第 5 行标签行高：有无标签行高恒定、切标签不跳动，预览图同高 */
+    --fav-item-body-h: calc(var(--fav-line-h) * 4 + var(--fav-tag-h));
 }
 
-/* 预览图：宽:高 = 2.5:3（竖版），高 = 5 行行高（改倍数请同步改下面 .dir-name 的 line-clamp） */
+/* 预览图：宽:高 = 2.5:3（竖版），高 = 统一行内容总高（4 行文字高 + 标签行高），所有行固定等高 */
 .fav-thumb {
     position: relative;                                   /* 供内部空集图标绝对居中 */
     flex-shrink: 0;
-    height: calc(var(--fav-line-h) * 5);
-    width: calc(var(--fav-line-h) * 5 * 2.5 / 3);
+    height: var(--fav-item-body-h);
+    width: calc(var(--fav-item-body-h) * 2.5 / 3);
     border-radius: 6px;
     overflow: hidden;
     background: rgb(50, 50, 50);                          /* 灰色空占位框：无图 / 加载失败时露出底色 */
@@ -268,11 +272,60 @@
     color: #4b4b4b;                                       /* 比灰底略亮的灰，能看清又不抢眼 */
 }
 
-/* 收藏目录名：最多 5 行（=预览图 5 行高），5 行塞不下才省略号截断；flex:1 占满剩余宽度，让星紧随其右 */
+/* 收藏行中部容器：固定为统一总高（与左侧预览图严格等高），无标签时文字垂直居中最多 5 行 */
+.fav-body {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: var(--fav-item-body-h);
+}
+.fav-text-wrap {
+    height: 100%;
+    display: flex;
+    align-items: center;          /* 文字块在其容器内垂直居中 */
+}
 .fav-item .dir-name {
     flex: 1 1 auto;
+    min-width: 0;
     -webkit-line-clamp: 5;
     padding-left: 5px;
+}
+/* 有标签时：上方文字区占前 4 行高（文字最多 4 行并在 4 行内垂直居中），第 5 行留给加高的标签行 */
+.fav-body.has-tags .fav-text-wrap {
+    height: calc(var(--fav-line-h) * 4);
+}
+.fav-body.has-tags .dir-name {
+    -webkit-line-clamp: 4;
+}
+/* 第 5 行标签行：绝对定位钉死在容器底部（bottom:0 + 固定标签行高），不受上方文字长短影响、绝不上下浮动 */
+.fav-item-tags {
+    position: absolute;
+    left: 5px;                    /* 与目录名左缘对齐 */
+    right: 0;
+    bottom: 0;
+    height: var(--fav-tag-h);
+    display: none;                /* 无标签时不显示（由 has-tags 置 flex） */
+    align-items: center;
+    gap: 5px;
+    overflow: hidden;             /* 标签多放不下时单行截断，绝不换行撑高行 */
+    flex-wrap: nowrap;
+}
+.fav-body.has-tags .fav-item-tags {
+    display: flex;
+}
+.fav-item-tag-chip {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    height: calc(var(--fav-tag-h) - 2px);
+    padding: 0 8px;
+    border-radius: 5px;
+    font-size: inherit;           /* 与目录文字字号完全一致（继承 .fav-item 的 14px + offset） */
+    line-height: calc(var(--fav-tag-h) - 2px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
 }
 
 /* 收藏行右侧竖列：上=星星点击框、下=三点「更多」按钮（目录右下角、星星正下方）。
@@ -327,6 +380,127 @@
 .fav-more-btn:hover {
     background: rgba(255, 255, 255, 0.06); /* 悬停仅轻提亮底色，点保持灰色 */
 }
+.fav-more-btn.open {
+    background: rgba(255, 255, 255, 0.10); /* 面板展开期间按钮保持浅高亮激活态 */
+}
+
+/* ===== 三点「选择标签」迷你弹出面板 =====
+   fixed 视口定位，left/top 由 JS 计算：右缘 = 目录行右缘，顶 = 三点按钮下方 4px（整体在按钮左下方）。
+   配色/圆角/淡入位移沿用 #settings-panel 体系；尺寸与字号随 --font-offset 缩放。 */
+#fav-tag-panel {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 60;
+    width: calc(196px + var(--font-offset) * 8);
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background: rgba(37, 37, 38, 0.98);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    font-size: calc(13px + var(--font-offset));
+    user-select: none;
+    opacity: 0;
+    transform: translateY(-6px);
+    pointer-events: none;
+    transition: opacity 0.15s ease, transform 0.15s ease;
+}
+#fav-tag-panel.open {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+.fav-tag-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: calc(232px + var(--font-offset) * 8); /* 标签多时可内部滚动，底部管理按钮始终固定可见 */
+    overflow-y: auto;
+    padding-right: 8px;             /* 标签右缘与内侧滚动条之间留出间距，不紧贴滚动条 */
+}
+.fav-tag-empty {
+    padding: 8px 4px;
+    text-align: center;
+    color: #8c8c8c;
+    font-size: calc(12px + var(--font-offset));
+    user-select: none;
+    pointer-events: none;
+}
+/* 迷你面板里的可选标签：自身背景色+字色（内联写入），尾部无叉号；已选中用亮色外描边标识 */
+.fav-tag-pick {
+    flex-shrink: 0;
+    width: 100%;
+    height: calc(30px + var(--font-offset));
+    padding: 0 10px;
+    border: none;
+    border-radius: 6px;
+    font-size: calc(13px + var(--font-offset));
+    font-family: inherit;
+    line-height: 1.2;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;                   /* 标签名与右侧对勾间距 */
+    text-align: left;
+    background: var(--tag-bg);
+    color: var(--tag-fg);
+    transition: background-color 0.15s ease;
+}
+.fav-tag-pick:hover {
+    background: color-mix(in srgb, var(--tag-bg) 90%, #ffffff); /* 未选中悬停背景轻微提亮 */
+}
+.fav-tag-pick-name {
+    flex: 1 1 auto;             /* 撑满剩余宽度，把右侧对勾推到最右；省略号仍正常生效 */
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* 右侧对勾：默认隐藏但保留占位（visibility），选中时显示 */
+.fav-tag-check {
+    flex-shrink: 0;
+    width: calc(16px + var(--font-offset) * 0.5);
+    height: calc(16px + var(--font-offset) * 0.5);
+    visibility: hidden;
+    color: #ffffff;             /* 父按钮无 filter，显式覆盖继承字色，对勾始终纯白不受变暗影响 */
+}
+.fav-tag-check svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+/* 选中态：背景色与文字色分别混黑变暗（不用父级 filter，避免把对勾一并压暗）；覆盖 hover 提亮保持暗态 */
+.fav-tag-pick.selected,
+.fav-tag-pick.selected:hover {
+    background: color-mix(in srgb, var(--tag-bg) 60%, #000000);
+    color: color-mix(in srgb, var(--tag-fg) 60%, #000000);
+}
+.fav-tag-pick.selected .fav-tag-check {
+    visibility: visible;
+}
+.fav-tag-manage-btn {
+    margin-top: 6px;
+    width: 100%;
+    padding: 7px 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: inherit;
+    font-family: inherit;
+    line-height: 1.35;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+.fav-tag-manage-btn:hover {
+    background: var(--bg-button-hover);
+}
+.fav-tag-manage-btn:active {
+    background: rgba(255, 255, 255, 0.18);
+}
 
 /* 收藏行的星本体：嵌在 .fav-star-slot 内，取消基类的绝对定位悬浮，回到常规流并保持原尺寸 */
 .fav-item .dir-star {
@@ -357,14 +531,21 @@
     border-radius: 6px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);   /* 投影营造“浮在列表之上”的高度感 */
 }
-.fav-drag-ghost .fav-side-col { display: none; }    /* 迷你目录不显示右侧星与三点按钮列 */
+.fav-drag-ghost .fav-side-col,
+.fav-drag-ghost .fav-item-tags { display: none; }  /* 迷你目录不显示右侧星/三点按钮列与底部标签行 */
 /* 预览图与名字统一压到 3 行文字高（--fav-line-h 随字号缩放，故“3 行”自适应字号） */
 .fav-drag-ghost .fav-thumb {
     height: calc(var(--fav-line-h) * 3);
     width: calc(var(--fav-line-h) * 3 * 2.5 / 3);
 }
-.fav-drag-ghost .dir-name {
-    -webkit-line-clamp: 3;
+.dir-item.fav-drag-ghost .fav-body {
+    height: calc(var(--fav-line-h) * 3);
+}
+.dir-item.fav-drag-ghost .fav-text-wrap {
+    height: 100%;                 /* 覆盖 has-tags 的 4 行高，让文字在 3 行幽灵内垂直居中 */
+}
+.dir-item.fav-drag-ghost .dir-name {
+    -webkit-line-clamp: 3;        /* 特异性压过 .fav-body.has-tags .dir-name */
 }
 
 /* 插入位置白线：2px 横线绝对定位在 #dir-list 内，JS 按鼠标 Y 落在哪两行之间实时搬 top；
