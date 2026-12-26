@@ -4,7 +4,7 @@
 #tag-manager-overlay {
     position: fixed;
     inset: 0;
-    z-index: 55;
+    z-index: 75;               /* 高于筛选面板(z-index:60)：从筛选面板进「管理标签」时盖在其上方，下方仍低于删除确认(80)与色板(90) */
     display: flex;
     align-items: center;
     justify-content: center;
@@ -73,8 +73,7 @@
 /* ===== 标签列表区：flex 流式换行（按内容宽度排满一行、排不下自动换行），最多显示 3 行、超出内部滚动 ===== */
 #tag-list-area {
     position: relative;
-    min-height: calc(34px + var(--font-offset));  /* 无标签时由 JS 置为 3 行高，让空态提示垂直居中 */
-    max-height: calc((34px + var(--font-offset)) * 3 + 20px);
+    height: calc((34px + var(--font-offset)) * 3 + 20px);  /* 固定 3 行高：空态与创建 1~3 个标签时弹窗高度恒定不跳动，超 3 行内部滚动 */
     overflow-y: auto;
     overflow-x: hidden;
 }

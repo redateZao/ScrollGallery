@@ -79,6 +79,12 @@
     color: var(--text-primary);
 }
 
+/* 图钉「固定」开启态：仅图标变色表示已固定，背景与边框完全维持原样 */
+#dir-pin-btn.pinned,
+#dir-pin-btn.pinned:hover {
+    color: #e3b34b;
+}
+
 #dir-filter .dir-filter-btn {
     flex: 1 1 0;                    /* 两段等宽平分 */
     padding: 5px 0;
@@ -473,7 +479,7 @@
     width: calc(13px + var(--font-offset) * 0.5);
     height: calc(13px + var(--font-offset) * 0.5);
 }
-/* 筛选面板底部按钮行：左侧模式切换按钮（图标+文字）+ 右侧「确认」按钮（占据剩余宽度、深灰色） */
+/* 筛选面板底部按钮行：左侧「管理标签」+ 模式切换按钮（图标+文字）+ 右侧「确认」按钮（占据剩余宽度并自动收窄、深灰色） */
 .fav-filter-actions {
     display: flex;
     align-items: center;
@@ -499,7 +505,8 @@
 .fav-filter-confirm-btn:active {
     background: #333335;
 }
-.fav-filter-mode-btn {
+.fav-filter-mode-btn,
+.fav-filter-manage-btn {
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -517,10 +524,12 @@
     cursor: pointer;
     transition: background 0.15s ease;
 }
-.fav-filter-mode-btn:hover {
+.fav-filter-mode-btn:hover,
+.fav-filter-manage-btn:hover {
     background: #3c3c40;
 }
-.fav-filter-mode-btn:active {
+.fav-filter-mode-btn:active,
+.fav-filter-manage-btn:active {
     background: #262628;
 }
 .fav-filter-mode-btn svg {
@@ -575,12 +584,21 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-/* 右侧对勾：默认隐藏但保留占位（visibility），选中时显示 */
+/* 三点迷你面板专属：标签宽度随文字长短自适应（不强制撑满整行），超过面板宽度时省略号截断 */
+#fav-tag-panel .fav-tag-pick {
+    width: auto;
+    max-width: 100%;
+    align-self: flex-start;
+}
+#fav-tag-panel .fav-tag-pick-name {
+    flex: 0 1 auto;
+}
+/* 右侧对勾：默认隐藏且不占宽度（消除文字右侧多余空块），选中时才显示 */
 .fav-tag-check {
+    display: none;
     flex-shrink: 0;
     width: calc(16px + var(--font-offset) * 0.5);
     height: calc(16px + var(--font-offset) * 0.5);
-    visibility: hidden;
     color: #ffffff;             /* 父按钮无 filter，显式覆盖继承字色，对勾始终纯白不受变暗影响 */
 }
 .fav-tag-check svg {
@@ -595,7 +613,7 @@
     color: var(--tag-fg-dim, var(--tag-fg));
 }
 .fav-tag-pick.selected .fav-tag-check {
-    visibility: visible;
+    display: block;
 }
 .fav-tag-manage-btn {
     margin-top: 6px;
@@ -647,8 +665,9 @@
     border-radius: 6px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);   /* 投影营造“浮在列表之上”的高度感 */
 }
-.fav-drag-ghost .fav-side-col,
-.fav-drag-ghost .fav-item-tags { display: none; }  /* 迷你目录不显示右侧星/三点按钮列与底部标签行 */
+.fav-drag-ghost .fav-side-col { display: none; }  /* 迷你目录不显示右侧星/三点按钮列 */
+/* 压过 .fav-body.has-tags .fav-item-tags { display:flex }（3 类权重）：迷你目录绝不显示第 5 行标签，避免叠在底部文字上 */
+.fav-drag-ghost .fav-body.has-tags .fav-item-tags { display: none; }
 /* 预览图与名字统一压到 3 行文字高（--fav-line-h 随字号缩放，故“3 行”自适应字号） */
 .fav-drag-ghost .fav-thumb {
     height: calc(var(--fav-line-h) * 3);

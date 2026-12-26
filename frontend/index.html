@@ -24,7 +24,7 @@
         <aside id="sidebar">
             <div id="sidebar-content">
                 <div id="dir-path"></div>
-                <!-- 「全部 / 收藏」切换 + 右侧图钉「固定」按钮（纯展示，逻辑后续接线） -->
+                <!-- 「全部 / 收藏」切换 + 右侧图钉「固定」按钮（固定侧栏头部，重启保留状态） -->
                 <div id="dir-filter-row">
                     <div id="dir-filter">
                         <button class="dir-filter-btn active" data-filter="all" type="button">全部</button>
@@ -37,8 +37,13 @@
                         </svg>
                     </button>
                 </div>
-                <ul id="dir-list"></ul>
-                <div id="thumb-grid"></div>
+                <!-- 固定头部时放置第一行按钮（返回上一级/筛选/返回收藏列表）的插槽；未固定时为空且不占位 -->
+                <ul id="sidebar-header-row"></ul>
+                <!-- 局部滚动区：未固定时 display:contents（不产生盒子、完全同原布局）；固定时改为 flex:1 + overflow-y:auto 独立滚动 -->
+                <div id="sidebar-scroll-body">
+                    <ul id="dir-list"></ul>
+                    <div id="thumb-grid"></div>
+                </div>
             </div>
         </aside>
 

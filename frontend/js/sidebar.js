@@ -6,8 +6,63 @@
 const dirPathEl = document.getElementById('dir-path');
 const dirListEl = document.getElementById('dir-list');
 const thumbGridEl = document.getElementById('thumb-grid');
-// 侧栏滚动容器：进入/返回目录、切换视图时的滚动位置都基于它。
+// 侧栏滚动容器：未固定时是 #sidebar-content；固定头部开启后滚动发生在下方的 #sidebar-scroll-body 上。
 const sidebarContentEl = document.getElementById('sidebar-content');
+const sidebarScrollBodyEl = document.getElementById('sidebar-scroll-body');
+// 固定头部相关 DOM：面包屑与 #dir-filter-row 始终原地不动，仅第一行按钮按需移入 #sidebar-header-row 插槽
+const sidebarEl = document.getElementById('sidebar');
+const sidebarHeaderRowEl = document.getElementById('sidebar-header-row');
+const dirPinBtn = document.getElementById('dir-pin-btn');
+
+// 返回当前真正承担侧栏内容滚动的元素（固定态下所有 scrollTop/滚动记忆/自动滚屏统一走它）
+function getSidebarScrollEl() {
+    return (headerPinned && sidebarScrollBodyEl) ? sidebarScrollBodyEl : sidebarContentEl;
+}
+
+// ===== 图钉「固定」侧栏头部（持久化，重启保留） =====
+const HEADER_PIN_KEY = 'imageviewer.headerPinned';
+let headerPinned = loadRaw(HEADER_PIN_KEY, '0') === '1';
+
+// 固定开启时把「其下第一个按钮」（返回上一级/返回收藏列表 .up 或筛选行 .fav-filter-row）移入头部插槽；
+// 根级盘符列表没有返回行时第一行是盘符，不移动（留在下方正常滚动）。
+function syncPinnedFirstRow() {
+    if (!sidebarHeaderRowEl) return;
+    sidebarHeaderRowEl.innerHTML = '';
+    if (!headerPinned) return;
+    const first = dirListEl.firstElementChild;
+    if (first && (first.classList.contains('up') || first.classList.contains('fav-filter-row'))) {
+        sidebarHeaderRowEl.appendChild(first);
+    }
+}
+
+function applyHeaderPinned() {
+    saveRaw(HEADER_PIN_KEY, headerPinned ? '1' : '0');
+    if (dirPinBtn) {
+        dirPinBtn.classList.toggle('pinned', headerPinned);
+        dirPinBtn.setAttribute('aria-pressed', headerPinned ? 'true' : 'false');
+    }
+    if (!sidebarEl || !sidebarContentEl) return;
+
+    if (headerPinned) {
+        sidebarEl.classList.add('header-pinned');
+        syncPinnedFirstRow();
+    } else {
+        // 取消固定：把插槽里的首行按钮放回 #dir-list 首位（面包屑与分段行从未移动，无需还原）
+        const pinnedRow = sidebarHeaderRowEl ? sidebarHeaderRowEl.firstElementChild : null;
+        if (pinnedRow) dirListEl.insertBefore(pinnedRow, dirListEl.firstChild);
+        sidebarEl.classList.remove('header-pinned');
+    }
+    getSidebarScrollEl().scrollTop = 0;   // 切换可滚动区域后回到下方内容顶部
+}
+
+if (dirPinBtn) {
+    dirPinBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        headerPinned = !headerPinned;
+        applyHeaderPinned();
+    });
+}
+applyHeaderPinned();   // 启动恢复固定状态（首次 render 会再同步第一行按钮）
 
 // 目录滚动位置记忆：进入子目录时记下父目录当时的滚动偏移，返回父目录时精确还原到“进入点”；
 // 首次访问（无记录）则回顶部。收藏清单用一个哨兵 key 纳入同一套机制。
@@ -15,18 +70,21 @@ const FAV_LIST_KEY = '__fav_list__';
 const dirScrollMemory = {};
 let displayedPath = null;      // 当前侧栏正在展示的视图 key（目录路径 或 收藏清单）
 function captureScroll() {
-    if (displayedPath !== null && sidebarContentEl) dirScrollMemory[displayedPath] = sidebarContentEl.scrollTop;
+    const sc = getSidebarScrollEl();
+    if (displayedPath !== null && sc) dirScrollMemory[displayedPath] = sc.scrollTop;
 }
 function restoreScroll(key) {
-    if (!sidebarContentEl) return;
+    const sc = getSidebarScrollEl();
+    if (!sc) return;
     const saved = dirScrollMemory[key];
-    sidebarContentEl.scrollTop = saved !== undefined ? saved : 0;
+    sc.scrollTop = saved !== undefined ? saved : 0;
 }
 // 切标签例外：把切换前的滚动位置原样带到新视图（不套用记忆、避免两页位置不同导致的跳动）；
 // 其余（目录进入/返回）：有记录则精确还原到进入点，否则回顶部。
 function carryOrRestore(opts, key) {
+    const sc = getSidebarScrollEl();
     if (opts && opts.tabSwitch) {
-        if (sidebarContentEl && opts.carryScroll !== undefined) sidebarContentEl.scrollTop = opts.carryScroll;
+        if (sc && opts.carryScroll !== undefined) sc.scrollTop = opts.carryScroll;
     } else {
         restoreScroll(key);
     }
@@ -197,6 +255,7 @@ async function renderFavList(opts) {
         }
     }
     if (favSortBtn) favSortBtn.classList.toggle('show', favs.length > 0);   // 仅收藏清单(非空)时显示排序按钮
+    syncPinnedFirstRow();   // 固定头部开启时把第一行漏斗筛选按钮移入头部
     carryOrRestore(opts, FAV_LIST_KEY); displayedPath = FAV_LIST_KEY;   // 还原/记录收藏清单滚动位置
 }
 
@@ -303,12 +362,13 @@ function refreshAllFavRowTags() {
         // 删除前或删除后有生效筛选：重算筛选结果列表并刷新漏斗 chip（删光后自动恢复显示全部收藏）
         if (hadActiveFilter || activeFilterPicked.size > 0) {
             renderFavList();
-            return;
+        } else {
+            syncFilterRowChips(null, activeFilterPicked);
         }
-        syncFilterRowChips(null, activeFilterPicked);
     }
     dirListEl.querySelectorAll('.fav-item').forEach(syncFavEntryTags);
-    if (favFilterPanel.classList.contains('open')) renderFavFilterPanelList();   // 筛选面板开着时同步刷新候选标签
+    // 筛选面板开着时（如压在标签管理面板下方）同步刷新候选标签，并按草稿集合同步漏斗回显 chip（放在最后避免被 renderFavList 覆盖）
+    if (favFilterPanel.classList.contains('open')) renderFavFilterPanelList();
 }
 window.addEventListener('tagschanged', refreshAllFavRowTags);
 
@@ -389,7 +449,8 @@ function createFavFilterRow() {
 
 // 把指定标签集合显示到漏斗按钮后面（默认展示已生效条件；面板开着时传入草稿集合做实时预览，未选则显示默认「所有」）
 function syncFilterRowChips(rowEl, pickedSet) {
-    const row = rowEl || dirListEl.querySelector('.fav-filter-row');
+    // 漏斗行可能在 #dir-list 内（未固定）也可能在固定头部 #sidebar-header 内（已固定），统一在 #sidebar 范围查找
+    const row = rowEl || document.querySelector('#sidebar .fav-filter-row');
     if (!row) return;
     const box = row.querySelector('.fav-filter-row-chips');
     if (!box) return;
@@ -428,6 +489,7 @@ const favFilterPanel = document.createElement('div');
 favFilterPanel.id = 'fav-filter-panel';
 favFilterPanel.innerHTML = `<div class="fav-filter-grid"></div>` +
     `<div class="fav-filter-actions">` +
+        `<button type="button" class="fav-filter-manage-btn">管理或创建标签</button>` +
         `<button type="button" class="fav-filter-mode-btn"></button>` +
         `<button type="button" class="fav-filter-confirm-btn">确认</button>` +
     `</div>`;
@@ -451,7 +513,7 @@ function syncFilterModeBtn() {
 function closeFavFilterPanel() {
     const wasOpen = favFilterPanel.classList.contains('open');
     favFilterPanel.classList.remove('open');
-    const row = dirListEl.querySelector('.fav-filter-row.open');
+    const row = document.querySelector('#sidebar .fav-filter-row.open');
     if (row) row.classList.remove('open');
     if (wasOpen) {
         resetFilterDraftFromActive();
@@ -559,6 +621,13 @@ favFilterModeBtn.addEventListener('click', (e) => {
     syncFilterModeBtn();
 });
 
+// 「管理标签」入口：先收起筛选面板，再弹出居中的标签管理面板（与三点面板「创建或管理标签」行为一致）
+favFilterPanel.querySelector('.fav-filter-manage-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeFavFilterPanel();
+    openTagManagerPanel();
+});
+
 // 「确认」按钮：唯一触发筛选的入口——把草稿写入已生效条件、收起面板并重新过滤渲染收藏列表
 favFilterPanel.querySelector('.fav-filter-confirm-btn').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -599,6 +668,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && favFilterPanel.classList.contains('open')) closeFavFilterPanel();
 });
 if (sidebarContentEl) sidebarContentEl.addEventListener('scroll', closeFavFilterPanel, { passive: true });
+if (sidebarScrollBodyEl) sidebarScrollBodyEl.addEventListener('scroll', closeFavFilterPanel, { passive: true });
 window.addEventListener('resize', closeFavFilterPanel);
 (function watchSidebarCollapseForFilterPanel() {
     const sidebarEl = document.getElementById('sidebar');
@@ -763,6 +833,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && favTagPanel.classList.contains('open')) closeFavTagPanel();
 });
 if (sidebarContentEl) sidebarContentEl.addEventListener('scroll', closeFavTagPanel, { passive: true });
+if (sidebarScrollBodyEl) sidebarScrollBodyEl.addEventListener('scroll', closeFavTagPanel, { passive: true });
 window.addEventListener('resize', closeFavTagPanel);
 // 侧栏收起（含快捷键收起）时收起面板
 (function watchSidebarCollapseForTagPanel() {
@@ -782,8 +853,8 @@ window.addEventListener('resize', closeFavTagPanel);
 // 导航不再依赖原生 click（mousedown 已 preventDefault 禁掉原生图片拖拽），由 mouseup 手动判定。
 // 降序显示是存储数组的镜像：全部先在“视觉顺序”里算，最后一步反转映射回存储数组。
 const FAV_DRAG_DELAY = 200;   // 长按多少 ms 拾起该行
-const FAV_SCROLL_EDGE = 40;   // 拖到距滚动容器上/下边缘多少 px 内触发自动滚动
-const FAV_SCROLL_STEP = 8;    // 自动滚动时每帧滚动的像素
+const FAV_SCROLL_EDGE = 184;          // 拖到距滚动容器上/下边缘多少 px 内触发自动滚动（越靠近边缘越快）
+const FAV_SCROLL_MAX_SPEED = 3000;   // 贴到最边缘（或拖出容器边界）时的最大滚动速度 px/s
 let favDragRow = null;        // 当前被拖的 li（同一时刻至多一个拖拽）
 
 function makeFavDraggable(li, path) {
@@ -797,7 +868,6 @@ function makeFavDraggable(li, path) {
         let ghostEl = null;                       // 跟鼠标的半透明克隆行（拾起时创建）
         let ghostOY = 0;                          // 幽灵行纵向抓取偏移（自身半高，使其垂直居中于指针）
         let insertAt = -1;                        // 白线指向的视觉插入位（-1 = 尚未画线）
-        let scrollDir = 0;                        // 自动滚动方向：-1 上 / 0 停 / +1 下
         let scrollRaf = null;                     // 自动滚动 rAF 句柄
 
         const timer = setTimeout(() => {
@@ -833,27 +903,47 @@ function makeFavDraggable(li, path) {
             if (!picked) return;
             positionGhost(ev.clientY);
             updateLine(ev.clientY);
-            scrollDir = computeScrollDir(ev.clientY);
         }
-        // 自动滚动：拖动中鼠标靠近滚动容器上/下边缘时逐帧滚动，把远处的行“拉”到指针下；
+        // 自动滚动：越靠近滚动容器上/下边缘速度越快（平方曲线平滑加速），按真实帧间隔 dt 计步（与屏幕刷新率无关）；
         // 指针不动、内容在动，故滚动后需按最后一次的 clientY 重算白线
-        function computeScrollDir(clientY) {
-            if (!sidebarContentEl) return 0;
-            const rect = sidebarContentEl.getBoundingClientRect();
-            if (clientY < rect.top + FAV_SCROLL_EDGE) return -1;
-            if (clientY > rect.bottom - FAV_SCROLL_EDGE) return 1;
-            return 0;
+        // 返回带符号速度 px/s：负值向上滚、正值向下滚、0 不滚；拖出容器上/下边界外 t 钳制为 1 保持满速
+        function computeEdgeSpeed(clientY) {
+            const sc = getSidebarScrollEl();
+            if (!sc) return 0;
+            const rect = sc.getBoundingClientRect();
+            let t = 0, sign = 0;
+            if (clientY < rect.top + FAV_SCROLL_EDGE) {
+                t = (rect.top + FAV_SCROLL_EDGE - clientY) / FAV_SCROLL_EDGE;
+                sign = -1;
+            } else if (clientY > rect.bottom - FAV_SCROLL_EDGE) {
+                t = (clientY - (rect.bottom - FAV_SCROLL_EDGE)) / FAV_SCROLL_EDGE;
+                sign = 1;
+            }
+            if (!sign) return 0;
+            t = Math.max(0, Math.min(1, t));
+            const k = 0.15 * t + 0.85 * t * t;   // 外圈慢速便于微调，贴近边缘迅速加速到满速
+            return sign * FAV_SCROLL_MAX_SPEED * k;
         }
-        function scrollStep() {
+        let lastScrollTs = 0;
+        function scrollStep(ts) {
             if (!picked) { scrollRaf = null; return; }
-            if (scrollDir !== 0) {
-                const before = sidebarContentEl.scrollTop;
-                sidebarContentEl.scrollTop += scrollDir * FAV_SCROLL_STEP;
-                if (sidebarContentEl.scrollTop !== before) updateLine(lastY);   // 内容真动了才重画线
+            const dt = lastScrollTs ? Math.min(64, Math.max(0, ts - lastScrollTs)) / 1000 : 0.016;
+            lastScrollTs = ts;
+            const speed = computeEdgeSpeed(lastY);   // 每帧按当前指针位置重算速度，停在边缘不动也能持续加速
+            const sc = getSidebarScrollEl();
+            if (speed !== 0 && sc) {
+                const before = sc.scrollTop;
+                sc.scrollTop += speed * dt;
+                if (sc.scrollTop !== before) updateLine(lastY);   // 内容真动了才重画线
             }
             scrollRaf = requestAnimationFrame(scrollStep);
         }
-        function startFavEdgeScroll() { if (scrollRaf == null) scrollRaf = requestAnimationFrame(scrollStep); }
+        function startFavEdgeScroll() {
+            if (scrollRaf == null) {
+                lastScrollTs = 0;
+                scrollRaf = requestAnimationFrame(scrollStep);
+            }
+        }
         function stopFavEdgeScroll() { if (scrollRaf != null) { cancelAnimationFrame(scrollRaf); scrollRaf = null; } }
         function onUp(ev) {
             clearTimeout(timer);
@@ -980,6 +1070,7 @@ async function renderDirectory(dirPath, opts) {
     closeFavFilterPanel();         // 进入任何目录（含收藏目录/全部目录）后筛选按钮已移除，收起其面板
     // 还原滚动位置：切标签=原样带走切换前位置(不跳)；目录导航=有记录回到进入点，否则回顶部
     if (favSortBtn) favSortBtn.classList.remove('show');   // 浏览真实目录（含「全部」）时隐藏排序按钮
+    syncPinnedFirstRow();   // 固定头部开启时把返回上一级/返回收藏列表按钮移入头部
     carryOrRestore(opts, info.path); displayedPath = info.path;
 }
 
@@ -1049,7 +1140,7 @@ function setDirFilter(mode) {
     });
     // 「全部/收藏」按钮切换例外：不套用两页各自的滚动记忆（避免位置不同来回跳），
     // 直接把切换前的滚动位置原样带到新视图（内容更短时由浏览器自然钳制）。
-    const carryScroll = sidebarContentEl ? sidebarContentEl.scrollTop : 0;
+    const carryScroll = getSidebarScrollEl() ? getSidebarScrollEl().scrollTop : 0;
     const tabOpts = { tabSwitch: true, carryScroll };
     if (mode === 'fav') {
         // 收藏：若上次在收藏里打开了某目录则恢复它，否则显示收藏清单
@@ -1192,10 +1283,10 @@ refitSidebarWidth();   // 启动算一次（settings.js 已先行把 --thumb-w �
 // 图片很多时手动拖回顶部累，点此按钮平滑滚回顶部。侧栏收起时按钮已被 CSS 隐藏。
 (function initBackToTop() {
     const btn = document.getElementById('back-to-top');
-    const content = document.getElementById('sidebar-content');
-    if (!btn || !content) return;
+    if (!btn) return;
     btn.addEventListener('click', () => {
-        content.scrollTo({ top: 0, behavior: 'smooth' });
+        const sc = getSidebarScrollEl();
+        if (sc) sc.scrollTo({ top: 0, behavior: 'smooth' });
     });
 })();
 

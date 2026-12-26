@@ -64,6 +64,7 @@ function createTag(name, color) {
     if (findTagByName(list, clean)) return { ok: false, reason: '标签名已存在，不能重复创建' };
     list.push({ name: clean, color: color || TAG_DEFAULT_COLOR });
     saveTags(list);
+    notifyTagsChanged();   // 广播标签池变动：若筛选面板正开在标签管理下方，候选标签列表立即出现新标签
     return { ok: true };
 }
 function deleteTag(name) {
@@ -215,8 +216,7 @@ function renderTagList() {
     const list = getTags();
     tagListGrid.innerHTML = '';
     tagEmptyHint.style.display = list.length ? 'none' : 'flex';
-    // 有标签时高度随行数自适应（上限 3 行后内部滚动）；无标签时保持 3 行高度让空态提示居中
-    tagListArea.style.minHeight = list.length ? '' : 'calc((34px + var(--font-offset)) * 3 + 20px)';
+    // 列表区高度固定为 3 行（见 06-tags.css），空态提示绝对定位垂直居中，不随标签数量改变弹窗总高
     list.forEach(tag => {
         const chip = document.createElement('div');
         chip.className = 'tag-chip';

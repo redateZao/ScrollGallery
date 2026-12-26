@@ -221,6 +221,7 @@ const ZOOM_STEP_HOLD = 1.015;       // 键盘长按连续缩放的倍率（比�
 const ZOOM_MAX_MULT = 2;          // 放大上限：最多到 main 盒子宽的 1.5 倍（超宽部分靠横向平移查看）
 
 let widthRatio = WIDTH_RATIO_DEFAULT;
+let lastImageWidthPx = 0;           // 上一次生效的像素图宽：用于窗口/全屏 resize 改变 vw 图宽时按比例补偿 scrollTop
 let panX = 0;                       // 当前横向位移(px)：与 widthRatio 一样仅会话内、不持久化
 
 // 最大：图片可放大到 viewer 宽的 ZOOM_MAX_MULT 倍（clientWidth 不含滚动条）
@@ -275,6 +276,7 @@ function setWidthRatio(next, anchorMy0 = 0) {
     widthRatio = next;
     applyImageWidth();
     restoreAnchor(anchor);
+    lastImageWidthPx = imageWidthPx();  // 手动缩放已自行锚定，同步记录值防止 ResizeObserver 重复补偿
     clampPan();               // 宽度变了→可平移范围变了→重新夹取（缩回 ≤ 盒子宽时归 0）
     autoScrollPos = viewer.scrollTop; // 缩放/侧栏联动改变滚动位置后，同步播放的内部位置
     syncScrollUi();           // 图片高度变化致各图顶部位置改变，重算页码/悬浮条
@@ -336,13 +338,26 @@ bindZoomHold(document.getElementById('btn-zoom-out'), -1);
 new ResizeObserver(() => {
     const max = maxWidthRatio();
     if (widthRatio > max) {
-        setWidthRatio(max);
+        setWidthRatio(max);   // 内部已按锚点恢复并更新 lastImageWidthPx，下方不会再重复补偿
     }
+    // 图宽按 vw 设定：窗口拖拽/进出全屏改变 innerWidth 时，每张图高度与图宽同比例缩放，
+    // scrollTop 若保持旧像素值就会偏移画面。按比例补偿 scrollTop（扣除固定 gap 顶部内边距），
+    // 各步中间尺寸的比例乘法可连乘叠加，多次 resize 后仍精确对应总缩放比、无累积漂移。
+    const curW = imageWidthPx();
+    if (lastImageWidthPx > 0 && Math.abs(curW - lastImageWidthPx) > 0.5) {
+        const k = curW / lastImageWidthPx;
+        const strip = viewer.querySelector('#image-strip');
+        const padTop = strip ? (parseFloat(getComputedStyle(strip).paddingTop) || 0) : 0;
+        viewer.scrollTop = (viewer.scrollTop - padTop) * k + padTop;
+        autoScrollPos = viewer.scrollTop;   // 播放中同步内部位置，避免恢复播放时跳回
+    }
+    lastImageWidthPx = curW;
     clampPan();   // viewer 变窄会缩小可平移半幅（maxPanX）：即便没触发缩放也要重夹 panX，避免残留越界偏移
     syncScrollUi(); // viewer 尺寸变化致中心水平线移动（窗口缩放 / 侧栏收放），重算页码/悬浮条
 }).observe(viewer);
 
 applyImageWidth();
+lastImageWidthPx = imageWidthPx();
 clampPan();   // 初始 maxPanX=0，确保 --pan-x 落定为 0
 
 // ===== 上一张 / 下一张翻页 =====

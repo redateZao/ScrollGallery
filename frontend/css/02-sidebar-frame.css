@@ -38,6 +38,45 @@
     scrollbar-gutter: stable; /* 无滚动条时也常驻滚动条槽位：内容区右缘恒距侧栏右缘 28px（与右上角开关按钮右缘及图钉按钮右缘恒对齐），出现/消失滚动条内容宽不变、不抖动 */
 }
 
+/* 未固定时局部滚动区与首行插槽均不产生盒子/占位：#dir-list 与 #thumb-grid 的布局同原先直接放在 #sidebar-content 下完全一致 */
+#sidebar-scroll-body,
+#sidebar-header-row {
+    display: contents;
+}
+
+/* ===== 固定头部（图钉「固定」开启）：面包屑与分段行原地不动、父容器 padding/gutter 原样保留，宽度自然不变 ===== */
+#sidebar.header-pinned #sidebar-content {
+    display: flex;
+    flex-direction: column;
+    overflow-y: hidden;               /* 自身不再滚动（scrollbar-gutter: stable 继续保留，内容盒宽度与未固定时完全一致） */
+    padding-bottom: 0;                /* 底部 12px 内边距移交内部滚动区，消除底部 12px 无法显示内容的死区 */
+}
+#sidebar.header-pinned #dir-path,
+#sidebar.header-pinned #dir-filter-row,
+#sidebar.header-pinned #sidebar-header-row {
+    flex-shrink: 0;
+}
+#sidebar.header-pinned #sidebar-header-row {
+    display: block;
+    list-style: none;
+}
+#sidebar.header-pinned #sidebar-header-row:empty {
+    display: none;
+}
+/* 下方局部滚动区：左缘与头部对齐；margin-right:-28px 向右延伸跨过父级右 padding(12-extra)+滚动条槽(16+extra) 直达窗口右缘，
+   再用相同的 padding-right(12-extra) 内缩出原间距 → 滚动条轨道精确落在原来紧贴窗口右侧的位置，内容宽仍恒为 SW-54 不变 */
+#sidebar.header-pinned #sidebar-scroll-body {
+    display: block;
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-right: -28px;
+    padding-right: calc(12px - var(--scroll-extra, 0px));
+    padding-bottom: 12px;             /* 原 #sidebar-content 的底部内边距：滚到底时最后一行下方仍有 12px 余量 */
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-gutter: stable;
+}
+
 /* ===== 侧栏开关按钮（固定在窗口右上角） ===== */
 #sidebar-toggle {
     position: fixed;

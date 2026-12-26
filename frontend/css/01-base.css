@@ -110,6 +110,7 @@ html, body {
     justify-content: center;
     overflow-y: auto;
     overflow-x: hidden;          /* 放大超盒子宽的图靠 --pan-x 平移看两侧，禁掉横向滚动条 */
+    overflow-anchor: none;       /* 关闭浏览器启发式滚动锚定：窗口/全屏尺寸变化由 ResizeObserver 按比例统一补偿 scrollTop，避免双重修正 */
 }
 
 /* 加载图片后：取消居中，回到正常文档流，内容超出时滚动 */
