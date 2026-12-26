@@ -387,7 +387,8 @@
 /* ===== 三点「选择标签」迷你弹出面板 =====
    fixed 视口定位，left/top 由 JS 计算：右缘 = 目录行右缘，顶 = 三点按钮下方 4px（整体在按钮左下方）。
    配色/圆角/淡入位移沿用 #settings-panel 体系；尺寸与字号随 --font-offset 缩放。 */
-#fav-tag-panel {
+#fav-tag-panel,
+#fav-filter-panel {
     position: fixed;
     left: 0;
     top: 0;
@@ -408,10 +409,125 @@
     pointer-events: none;
     transition: opacity 0.15s ease, transform 0.15s ease;
 }
-#fav-tag-panel.open {
+#fav-tag-panel.open,
+#fav-filter-panel.open {
     opacity: 1;
     transform: translateY(0);
     pointer-events: auto;
+}
+/* ===== 收藏清单顶部「标签筛选」行按钮（复用 .dir-item 行尺寸/内边距/hover，位置与返回按钮行一致） ===== */
+.dir-item.fav-filter-row {
+    align-items: center;          /* 漏斗图标与标签 chip 垂直居中对齐 */
+}
+.dir-item.fav-filter-row.open {
+    background: rgba(255, 255, 255, 0.10); /* 面板展开期间行保持高亮激活态 */
+}
+.dir-item.fav-filter-row > svg {
+    color: #c8c8c8;               /* 漏斗图标用中性浅灰，不随 .dir-item svg 的文件夹黄 */
+}
+/* 漏斗右侧已选标签组：横排不换行，超宽时压缩截断，绝不撑高行 */
+.fav-filter-row-chips {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+}
+.fav-filter-row-chip {
+    flex: 0 1 auto;
+    display: inline-block;
+    background: var(--tag-bg, #7F7F7F);
+    color: var(--tag-fg, #ffffff);
+    font-size: calc(13px + var(--font-offset));
+    line-height: 1.3;
+    padding: 2px 10px;
+    border-radius: 5px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* 筛选面板：宽度收窄（覆盖共享的 196+ 宽），标签横竖排列、一行最多 3 个 */
+#fav-filter-panel {
+    width: calc(342px + var(--font-offset) * 7.5); /* 在原收窄宽度基础上加宽一半（×1.5） */
+}
+.fav-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)); /* 一行最多 3 个标签 */
+    gap: 6px;
+    max-height: calc(216px + var(--font-offset) * 8); /* 行数多时可内部滚动 */
+    overflow-y: auto;
+    padding-right: 6px;                               /* 右侧标签与滚动条留间距 */
+}
+.fav-filter-grid .fav-tag-pick {
+    width: 100%;
+    height: calc(28px + var(--font-offset));
+    padding: 0 7px;
+    gap: 4px;
+    font-size: calc(12px + var(--font-offset));
+    border-radius: 5px;
+}
+.fav-filter-grid .fav-tag-check {
+    width: calc(13px + var(--font-offset) * 0.5);
+    height: calc(13px + var(--font-offset) * 0.5);
+}
+/* 筛选面板底部按钮行：左侧模式切换按钮（图标+文字）+ 右侧「确认」按钮（占据剩余宽度、深灰色） */
+.fav-filter-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+}
+.fav-filter-confirm-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: calc(34px + var(--font-offset));
+    background: #3d3d3f;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: calc(14px + var(--font-offset));
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+.fav-filter-confirm-btn:hover {
+    background: #4d4d50;
+}
+.fav-filter-confirm-btn:active {
+    background: #333335;
+}
+.fav-filter-mode-btn {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: calc(34px + var(--font-offset));
+    padding: 0 12px;
+    background: #2e2e31;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: calc(13px + var(--font-offset));
+    font-family: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+.fav-filter-mode-btn:hover {
+    background: #3c3c40;
+}
+.fav-filter-mode-btn:active {
+    background: #262628;
+}
+.fav-filter-mode-btn svg {
+    width: calc(16px + var(--font-offset) * 0.5);
+    height: calc(16px + var(--font-offset) * 0.5);
+    display: block;
+    flex-shrink: 0;
 }
 .fav-tag-list {
     display: flex;
@@ -450,7 +566,7 @@
     transition: background-color 0.15s ease;
 }
 .fav-tag-pick:hover {
-    background: color-mix(in srgb, var(--tag-bg) 90%, #ffffff); /* 未选中悬停背景轻微提亮 */
+    background: var(--tag-bg-hover, var(--tag-bg)); /* 未选中悬停背景轻微提亮（色值由 JS 预算好） */
 }
 .fav-tag-pick-name {
     flex: 1 1 auto;             /* 撑满剩余宽度，把右侧对勾推到最右；省略号仍正常生效 */
@@ -472,11 +588,11 @@
     height: 100%;
     display: block;
 }
-/* 选中态：背景色与文字色分别混黑变暗（不用父级 filter，避免把对勾一并压暗）；覆盖 hover 提亮保持暗态 */
+/* 选中态：背景色与文字色分别用 JS 预算好的混黑值变暗（不用 filter/color-mix，对勾始终纯白、无 lint 报错） */
 .fav-tag-pick.selected,
 .fav-tag-pick.selected:hover {
-    background: color-mix(in srgb, var(--tag-bg) 60%, #000000);
-    color: color-mix(in srgb, var(--tag-fg) 60%, #000000);
+    background: var(--tag-bg-dim, var(--tag-bg));
+    color: var(--tag-fg-dim, var(--tag-fg));
 }
 .fav-tag-pick.selected .fav-tag-check {
     visibility: visible;

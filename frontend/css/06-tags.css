@@ -70,18 +70,19 @@
     height: 18px;
 }
 
-/* ===== 标签网格：横排 4 个 × 竖排 3 行 = 最多 12 个位置（高度预留满 3 行，增删标签面板不跳动） ===== */
+/* ===== 标签列表区：flex 流式换行（按内容宽度排满一行、排不下自动换行），最多显示 3 行、超出内部滚动 ===== */
 #tag-list-area {
     position: relative;
-    height: calc((34px + var(--font-offset)) * 3 + 20px); /* 3 行 chip 高 + 2 条 10px 行间距 */
+    min-height: calc(34px + var(--font-offset));  /* 无标签时由 JS 置为 3 行高，让空态提示垂直居中 */
+    max-height: calc((34px + var(--font-offset)) * 3 + 20px);
+    overflow-y: auto;
+    overflow-x: hidden;
 }
 #tag-list-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    grid-auto-rows: calc(34px + var(--font-offset));
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
     gap: 10px;
-    align-content: start;
-    height: 100%;
 }
 #tag-empty-hint {
     position: absolute;
@@ -97,17 +98,19 @@
 
 /* 标签 chip：背景色 + 文字色由 JS 内联写入（文字色按背景亮度自动取深/浅保证可读）；超长省略号截断 */
 .tag-chip {
+    flex: 0 0 auto;               /* 宽度随标签文字长度自适应，不强制拉伸占满列宽 */
     display: flex;
     align-items: center;
     min-width: 0;
+    max-width: 100%;
     height: calc(34px + var(--font-offset));
     padding: 0 5px 0 12px;
     border-radius: 6px;
     user-select: none;
 }
 .tag-chip-name {
-    flex: 1 1 auto;
-    min-width: 0;                  /* flex 子项不设 min-width:0 无法触发 ellipsis */
+    flex: 0 1 auto;               /* 按文字宽度排列，极端窄面板下超出时才省略号截断 */
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -214,6 +217,14 @@
 #tag-create-btn:active {
     background: #3d5d8c;
 }
+/* 不可创建状态（如输入超长）：按钮变暗禁用 */
+#tag-create-btn:disabled,
+#tag-create-btn:disabled:hover,
+#tag-create-btn:disabled:active {
+    background: #344052;
+    color: rgba(255, 255, 255, 0.42);
+    cursor: not-allowed;
+}
 
 /* 提示行：平时显示 已创建 n / 12（淡灰），校验失败显示红字；保留固定最小高度避免提示出现/消失时抖动 */
 #tag-create-hint {
@@ -258,4 +269,84 @@
 }
 .tag-swatch.selected {
     box-shadow: 0 0 0 2px #ffffff;
+}
+
+/* ===== 删除标签二次确认弹窗（有目录正在使用时弹出；层级高于标签管理面板与色板） ===== */
+#tag-delete-confirm-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease;
+}
+#tag-delete-confirm-overlay.open {
+    opacity: 1;
+    pointer-events: auto;
+}
+#tag-delete-confirm-box {
+    width: calc(430px + var(--font-offset) * 12);
+    max-width: 90vw;
+    padding: 20px 22px 18px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    box-shadow: 0 10px 36px rgba(0, 0, 0, 0.55);
+    transform: translateY(8px) scale(0.98);
+    transition: transform 0.16s ease;
+}
+#tag-delete-confirm-overlay.open #tag-delete-confirm-box {
+    transform: translateY(0) scale(1);
+}
+.tag-del-confirm-title {
+    font-size: calc(16px + var(--font-offset));
+    font-weight: 600;
+    color: var(--text-primary);
+    user-select: none;
+}
+.tag-del-confirm-msg {
+    margin-top: 14px;
+    font-size: calc(14px + var(--font-offset));
+    line-height: 1.65;
+    color: var(--text-primary);
+    word-break: break-word;
+    user-select: none;
+}
+.tag-del-confirm-actions {
+    margin-top: 20px;
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+.tag-del-confirm-btn {
+    height: calc(32px + var(--font-offset));
+    padding: 0 20px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    font-family: inherit;
+    font-size: calc(14px + var(--font-offset));
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+.tag-del-confirm-cancel {
+    background: #3d3d3f;
+    color: var(--text-primary);
+}
+.tag-del-confirm-cancel:hover {
+    background: #4d4d50;
+}
+.tag-del-confirm-ok {
+    background: #b83b3b;
+    border-color: transparent;
+    color: #ffffff;
+}
+.tag-del-confirm-ok:hover {
+    background: #cc4a4a;
+}
+.tag-del-confirm-ok:active {
+    background: #9e3232;
 }

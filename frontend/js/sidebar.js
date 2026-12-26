@@ -66,6 +66,11 @@ const UP_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stro
     <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
 </svg>`;
 
+// 漏斗图标（筛选按钮左侧图标）
+const FILTER_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+</svg>`;
+
 const DRIVE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <line x1="22" y1="12" x2="2" y2="12"></line>
     <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
@@ -136,11 +141,17 @@ function openDir(path) {
 // 渲染「收藏」列表：每行 [预览图] 目录名（预览图取该收藏目录自然排序首图）；异步并发拉取，空则占位文字
 async function renderFavList(opts) {
     closeFavTagPanel();   // 重渲染会替换列表行，先收起可能悬在旧行上的标签面板
+    closeFavFilterPanel();
     opts = opts || {};
     if (!opts.tabSwitch) captureScroll();   // 记录离开视图的滚动位置（此刻旧内容仍在，读得到）
     const token = ++favRenderToken;         // 本次渲染令牌；若 await 期间又发起别的渲染则作废
     // 按当前方向排列：降序=后收藏在前（反转存储数组），升序=先收藏在前（存储原序）。
-    const favs = favSortDesc ? loadFavDirs().slice().reverse() : loadFavDirs();
+    let favs = favSortDesc ? loadFavDirs().slice().reverse() : loadFavDirs();
+    // 已生效筛选：只在收藏原主顺序上做过滤（保持相对顺序，不按标签重排）；0 匹配时走下方 .dir-empty「这里空空的」
+    if (activeFilterPicked.size > 0) {
+        const dirTagMap = loadDirTagsMap();
+        favs = favs.filter(p => dirMatchesFilterMap(p, dirTagMap, activeFilterPicked, activeFilterMode));
+    }
     // 预览图先查内存缓存（favPreviewCache），命中的秒开、无需扫描；只对未命中的目录并发 listDirectory。
     // 预取期间保持旧视图原样，不做“先清空→await→再填充”，避免侧栏空白导致面包屑/缩略图闪/抖一下。
     const previews = new Array(favs.length).fill(null);
@@ -174,6 +185,7 @@ async function renderFavList(opts) {
     dirPathEl.appendChild(crumb);
     dirListEl.innerHTML = '';
     thumbGridEl.innerHTML = '';
+    dirListEl.appendChild(createFavFilterRow());   // 筛选按钮固定在收藏清单第一行（位置大小与返回按钮行一致）
     if (favs.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'dir-empty';
@@ -277,16 +289,324 @@ function syncFavEntryTags(li) {
         chip.style.background = t.color;
         chip.style.color = tagTextColor(t.color);
         chip.textContent = t.name;
-        chip.title = t.name;      // 省略号截断时悬停看全名（点击仍冒泡到行，正常进入目录）
         row.appendChild(chip);
     });
 }
 
-// 标签池变动（如删除标签）时局部刷新所有收藏行的标签显示：不重建行、不重拉图、不动滚动位置
+// 标签池变动（如删除标签）时同步刷新：目录行第 5 行标签、已生效/草稿筛选条件、漏斗标签回显与筛选结果
 function refreshAllFavRowTags() {
+    const hadActiveFilter = activeFilterPicked.size > 0;
+    getTagDefsListOrdered(activeFilterPicked);   // 清理已生效筛选里已被删除的标签名（删光则 size=0，自动回到默认「所有」）
+    saveActiveFilterState();                     // 清理后的生效条件同步落库，重启后不会残留已删标签
+    getTagDefsListOrdered(filterPicked);         // 同步清理面板草稿集合，避免残留已删名字在交集模式下导致误配
+    if (viewingFavList) {
+        // 删除前或删除后有生效筛选：重算筛选结果列表并刷新漏斗 chip（删光后自动恢复显示全部收藏）
+        if (hadActiveFilter || activeFilterPicked.size > 0) {
+            renderFavList();
+            return;
+        }
+        syncFilterRowChips(null, activeFilterPicked);
+    }
     dirListEl.querySelectorAll('.fav-item').forEach(syncFavEntryTags);
+    if (favFilterPanel.classList.contains('open')) renderFavFilterPanelList();   // 筛选面板开着时同步刷新候选标签
 }
 window.addEventListener('tagschanged', refreshAllFavRowTags);
+
+// ===== 收藏清单「标签筛选」行按钮 + 筛选迷你面板（仅未进入任何目录的收藏清单显示） =====
+// 行结构与「返回上一级目录」一致（#dir-list 内的 li.dir-item），整行可点：左漏斗图标，右侧实时显示已选标签（默认「所有」）。
+// 筛选条件分两份：
+//   activeFilterPicked / activeFilterMode = 已生效条件（持久化到 localStorage，重启后仍恢复同一筛选结果），决定收藏列表显示什么；
+//   filterPicked / draftFilterMode         = 面板草稿条件（仅内存），面板内勾选与模式切换先改草稿，仅点「确认」才写入已生效条件。
+const FAV_FILTER_KEY = 'imageviewer.favFilter';
+function saveActiveFilterState() {
+    saveJSON(FAV_FILTER_KEY, { tags: Array.from(activeFilterPicked), mode: activeFilterMode });
+}
+const savedFavFilter = (() => {
+    const raw = loadJSON(FAV_FILTER_KEY, null);
+    if (!raw || typeof raw !== 'object') return { tags: [], mode: 'or' };
+    return {
+        tags: Array.isArray(raw.tags) ? raw.tags.filter(n => typeof n === 'string' && n.trim()) : [],
+        mode: raw.mode === 'and' ? 'and' : 'or',
+    };
+})();
+const activeFilterPicked = new Set(savedFavFilter.tags);
+let activeFilterMode = savedFavFilter.mode;  // 'or'=并集（任一标签命中即可），'and'=交集（须同时具备全部勾选标签）
+let filterPicked = new Set(activeFilterPicked);
+let draftFilterMode = activeFilterMode;
+// 启动即剔除持久化条件里已被删除的标签名（如上次退出后数据有变动），保证恢复结果与当前标签池一致
+getTagDefsListOrdered(activeFilterPicked);
+filterPicked = new Set(activeFilterPicked);
+
+// 把已生效条件同步进草稿（打开面板、或放弃本次修改时调用）
+function resetFilterDraftFromActive() {
+    filterPicked = new Set(activeFilterPicked);
+    draftFilterMode = activeFilterMode;
+}
+
+// 判断目录是否命中给定筛选条件（pickedSet 为空恒 true；'and' 要求全部包含，'or' 要求至少一个包含）
+function dirMatchesFilterMap(path, dirTagMap, pickedSet, mode) {
+    if (pickedSet.size === 0) return true;
+    const owned = (dirTagMap[dirTagsKey(path)] || []).map(n => n.toLowerCase());
+    const wanted = Array.from(pickedSet).map(n => n.toLowerCase());
+    return mode === 'and'
+        ? wanted.every(w => owned.includes(w))
+        : wanted.some(w => owned.includes(w));
+}
+
+// 把重排后的可见路径顺序填回完整收藏显示序列中「可见项原本占据的槽位」（方案二：槽位填回法）：
+// 隐藏项位置与相对顺序完全不变、绝不丢收藏；可见项相对顺序严格等于拖动结果；再转回存储数组序保存。
+function mergeVisibleOrderIntoFavs(visNewPaths) {
+    const fullDisplay = favSortDesc ? loadFavDirs().slice().reverse() : loadFavDirs();
+    const storeKeys = new Set(fullDisplay.map(p => p.toLowerCase()));
+    const validVis = visNewPaths.filter(p => storeKeys.has(p.toLowerCase())); // 排除拖动前刚取消收藏的残留行
+    const visKeys = new Set(validVis.map(p => p.toLowerCase()));
+    const slots = [];
+    fullDisplay.forEach((p, i) => { if (visKeys.has(p.toLowerCase())) slots.push(i); });
+    const merged = fullDisplay.slice();
+    const n = Math.min(slots.length, validVis.length);
+    for (let k = 0; k < n; k++) merged[slots[k]] = validVis[k];
+    return favSortDesc ? merged.reverse() : merged;
+}
+
+function createFavFilterRow() {
+    const li = document.createElement('li');
+    li.className = 'dir-item fav-filter-row';
+    li.setAttribute('role', 'button');
+    li.setAttribute('aria-label', '筛选标签');
+    li.innerHTML = FILTER_ICON;
+
+    const chips = document.createElement('span');
+    chips.className = 'fav-filter-row-chips';
+    li.appendChild(chips);
+    syncFilterRowChips(li);
+
+    li.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleFavFilterPanel(li);
+    });
+    return li;
+}
+
+// 把指定标签集合显示到漏斗按钮后面（默认展示已生效条件；面板开着时传入草稿集合做实时预览，未选则显示默认「所有」）
+function syncFilterRowChips(rowEl, pickedSet) {
+    const row = rowEl || dirListEl.querySelector('.fav-filter-row');
+    if (!row) return;
+    const box = row.querySelector('.fav-filter-row-chips');
+    if (!box) return;
+    const defs = getTagDefsListOrdered(pickedSet || activeFilterPicked);
+    box.innerHTML = '';
+    if (!defs.length) {
+        const chip = document.createElement('span');
+        chip.className = 'fav-filter-row-chip';
+        chip.style.setProperty('--tag-bg', '#7F7F7F');
+        chip.style.setProperty('--tag-fg', '#ffffff');
+        chip.textContent = '所有';
+        box.appendChild(chip);
+        return;
+    }
+    defs.forEach(t => {
+        const chip = document.createElement('span');
+        chip.className = 'fav-filter-row-chip';
+        chip.style.setProperty('--tag-bg', t.color);
+        chip.style.setProperty('--tag-fg', tagTextColor(t.color));
+        chip.textContent = t.name;
+        box.appendChild(chip);
+    });
+}
+// 按标签池顺序返回已选中的标签定义数组，同时顺手清理已不存在的标签名
+function getTagDefsListOrdered(pickedSet) {
+    const tags = getTags();
+    const validLower = new Set(tags.map(t => t.name.toLowerCase()));
+    Array.from(pickedSet).forEach(n => {
+        if (!validLower.has(n.toLowerCase())) pickedSet.delete(n);
+    });
+    return tags.filter(t => Array.from(pickedSet).some(n => n.toLowerCase() === t.name.toLowerCase()));
+}
+
+// 筛选迷你面板：单例挂 #app 下 fixed 定位，避免被侧栏 overflow 裁剪；左缘优先对齐漏斗行左缘，右缘受视口钳制防出窗
+const favFilterPanel = document.createElement('div');
+favFilterPanel.id = 'fav-filter-panel';
+favFilterPanel.innerHTML = `<div class="fav-filter-grid"></div>` +
+    `<div class="fav-filter-actions">` +
+        `<button type="button" class="fav-filter-mode-btn"></button>` +
+        `<button type="button" class="fav-filter-confirm-btn">确认</button>` +
+    `</div>`;
+document.getElementById('app').appendChild(favFilterPanel);
+const favFilterListEl = favFilterPanel.querySelector('.fav-filter-grid');
+const favFilterModeBtn = favFilterPanel.querySelector('.fav-filter-mode-btn');
+
+// 匹配模式按钮图标（两个交叠圆：并集整体着色、交集仅重叠透镜实心）
+const FILTER_MODE_OR_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9.2" cy="12" r="5.8" fill="currentColor" fill-opacity="0.28"/><circle cx="14.8" cy="12" r="5.8" fill="currentColor" fill-opacity="0.28"/></svg>`;
+const FILTER_MODE_AND_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8.5" cy="12" r="5.5"/><circle cx="15.5" cy="12" r="5.5"/><path d="M12 7.76 A5.5 5.5 0 0 1 12 16.24 A5.5 5.5 0 0 1 12 7.76 Z" fill="currentColor" stroke="none"/></svg>`;
+
+function syncFilterModeBtn() {
+    const isAnd = draftFilterMode === 'and';
+    favFilterModeBtn.innerHTML = (isAnd ? FILTER_MODE_AND_ICON : FILTER_MODE_OR_ICON) +
+        `<span>${isAnd ? '交集' : '并集'}</span>`;
+    favFilterModeBtn.title = isAnd ? '当前：交集（须同时具备所有勾选标签），点击切换为并集'
+                                  : '当前：并集（含任一勾选标签即可），点击切换为交集';
+}
+
+// 非确认关闭（点外部 / Esc / 滚动 / 切视图 / 再点漏斗行等）：放弃草稿，恢复显示已生效条件的标签 chip，不改列表
+function closeFavFilterPanel() {
+    const wasOpen = favFilterPanel.classList.contains('open');
+    favFilterPanel.classList.remove('open');
+    const row = dirListEl.querySelector('.fav-filter-row.open');
+    if (row) row.classList.remove('open');
+    if (wasOpen) {
+        resetFilterDraftFromActive();
+        syncFilterRowChips(null, activeFilterPicked);
+    }
+}
+
+// 构造一个可选标签项（沿用 .fav-tag-pick 的选中变暗 + 右侧白勾样式）
+function buildFilterPick(bg, fg, name, onToggle) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'fav-tag-pick';
+    setTagChipColors(item, bg, fg);
+
+    const label = document.createElement('span');
+    label.className = 'fav-tag-pick-name';
+    label.textContent = name;
+    item.appendChild(label);
+
+    const check = document.createElement('span');
+    check.className = 'fav-tag-check';
+    check.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+    item.appendChild(check);
+
+    item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onToggle(item);
+    });
+    return item;
+}
+
+// 渲染筛选面板列表：第一个固定为「所有」（白字灰底），后面是用户创建的真实标签（3 列网格）
+// 选择状态变化实时同步面板内高亮与漏斗按钮后的标签组
+function renderFavFilterPanelList() {
+    getTagDefsListOrdered(filterPicked);   // 清理已删除的标签名
+    favFilterListEl.innerHTML = '';
+
+    const syncAllSelected = () => {
+        const allItem = favFilterListEl.querySelector('.fav-filter-all-item');
+        if (allItem) allItem.classList.toggle('selected', filterPicked.size === 0);
+        syncFilterRowChips(null, filterPicked);   // 面板开着时漏斗后实时预览草稿，点确认后才真正筛选
+    };
+
+    const allItem = buildFilterPick('#7F7F7F', '#ffffff', '所有', () => {
+        filterPicked.clear();              // 点「所有」= 清空筛选条件回到默认全部
+        favFilterListEl.querySelectorAll('.fav-tag-pick').forEach(el => el.classList.remove('selected'));
+        allItem.classList.add('selected');
+        syncAllSelected();
+    });
+    allItem.classList.add('fav-filter-all-item');
+    allItem.classList.toggle('selected', filterPicked.size === 0);
+    favFilterListEl.appendChild(allItem);
+
+    const pickedLower = new Set(Array.from(filterPicked).map(n => n.toLowerCase()));
+    getTags().forEach(t => {
+        const item = buildFilterPick(t.color, tagTextColor(t.color), t.name, (el) => {
+            const existed = Array.from(filterPicked).find(n => n.toLowerCase() === t.name.toLowerCase());
+            if (existed !== undefined) filterPicked.delete(existed);
+            else filterPicked.add(t.name);
+            el.classList.toggle('selected', existed === undefined);
+            syncAllSelected();             // 同步「所有」项选中态（空集自动变「所有」）并即时回显按钮行
+        });
+        item.classList.toggle('selected', pickedLower.has(t.name.toLowerCase()));
+        favFilterListEl.appendChild(item);
+    });
+}
+
+function toggleFavFilterPanel(rowEl) {
+    if (favFilterPanel.classList.contains('open')) {
+        closeFavFilterPanel();
+        return;
+    }
+    closeFavTagPanel();               // 与三点迷你面板互斥，不叠放两个面板
+    resetFilterDraftFromActive();     // 每次打开以已生效条件作为草稿起点（上次未确认的修改不会残留）
+    syncFilterModeBtn();
+    renderFavFilterPanelList();
+
+    const rowRect = rowEl.getBoundingClientRect();
+    favFilterPanel.style.top = '0px';
+    favFilterPanel.classList.add('open');
+    rowEl.classList.add('open');
+
+    // 左缘优先对齐筛选行左缘（漏斗图标正下方）：侧栏很宽时面板也不会远离漏斗飘到右侧。
+    // 侧栏较窄导致右侧放不下时，由右边界钳制把面板往左推回窗口内，任何宽度下都不出窗。
+    const panelW = favFilterPanel.offsetWidth;
+    let left = Math.round(rowRect.left);
+    left = Math.max(8, Math.min(left, window.innerWidth - panelW - 8));
+    favFilterPanel.style.left = left + 'px';
+
+    const panelH = favFilterPanel.offsetHeight;
+    let top = Math.round(rowRect.bottom + 4);
+    if (top + panelH > window.innerHeight - 8) {
+        const above = Math.round(rowRect.top - panelH - 4);
+        top = above >= 8 ? above : Math.max(8, window.innerHeight - panelH - 8);
+    }
+    favFilterPanel.style.top = top + 'px';
+}
+
+favFilterPanel.addEventListener('mousedown', (e) => e.stopPropagation());
+favFilterPanel.addEventListener('click', (e) => e.stopPropagation());
+// 模式切换按钮：在并集 / 交集之间来回切换（只改草稿模式，点确认才生效）
+favFilterModeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    draftFilterMode = draftFilterMode === 'or' ? 'and' : 'or';
+    syncFilterModeBtn();
+});
+
+// 「确认」按钮：唯一触发筛选的入口——把草稿写入已生效条件、收起面板并重新过滤渲染收藏列表
+favFilterPanel.querySelector('.fav-filter-confirm-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    activeFilterPicked.clear();
+    filterPicked.forEach(n => activeFilterPicked.add(n));
+    activeFilterMode = draftFilterMode;
+    saveActiveFilterState();          // 持久化已生效筛选条件与并/交集模式，下次启动恢复同一结果
+    closeFavFilterPanel();
+    if (viewingFavList) renderFavList();   // 重渲染内保持滚动位置；0 匹配自动显示「这里空空的」且保留第一行漏斗按钮
+});
+
+// 外部点击「只收面板、不触发落点动作」（与三点面板同一套 window 捕获拦截策略）
+let favFilterClosedAt = 0;
+window.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || !favFilterPanel.classList.contains('open')) return;
+    if (favFilterPanel.contains(e.target)) return;
+    if (e.target.closest && e.target.closest('#tag-manager-overlay, #tag-delete-confirm-overlay, #tag-color-pop')) return;
+    favFilterClosedAt = performance.now();
+    closeFavFilterPanel();
+    e.preventDefault();
+    e.stopPropagation();
+}, true);
+window.addEventListener('click', (e) => {
+    if (e.target && e.target.closest && e.target.closest('#tag-manager-overlay, #tag-delete-confirm-overlay, #tag-color-pop')) return;
+    if (performance.now() - favFilterClosedAt < 500) {
+        favFilterClosedAt = 0;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+    }
+    if (favFilterPanel.classList.contains('open') && !favFilterPanel.contains(e.target)) {
+        closeFavFilterPanel();
+        e.preventDefault();
+        e.stopPropagation();
+    }
+}, true);
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && favFilterPanel.classList.contains('open')) closeFavFilterPanel();
+});
+if (sidebarContentEl) sidebarContentEl.addEventListener('scroll', closeFavFilterPanel, { passive: true });
+window.addEventListener('resize', closeFavFilterPanel);
+(function watchSidebarCollapseForFilterPanel() {
+    const sidebarEl = document.getElementById('sidebar');
+    if (!sidebarEl) return;
+    new MutationObserver(() => {
+        if (sidebarEl.classList.contains('collapsed')) closeFavFilterPanel();
+    }).observe(sidebarEl, { attributes: true, attributeFilter: ['class'] });
+})();
 
 // ===== 收藏行三点「选择标签」迷你弹出面板 =====
 // 单例面板挂在 #app 下（fixed 定位），避开 #sidebar 的 overflow:hidden 与 #sidebar-content 的滚动裁剪。
@@ -298,6 +618,26 @@ favTagPanel.innerHTML = `<div class="fav-tag-list"></div>` +
     `<button type="button" class="fav-tag-manage-btn">创建或管理标签</button>`;
 document.getElementById('app').appendChild(favTagPanel);
 const favTagListEl = favTagPanel.querySelector('.fav-tag-list');
+
+// 两个 hex 颜色按 ratio 比例混合 target 色（纯 JS 预计算，避免 CSS color-mix 触发 IDE 样式检查报错）
+function mixHexWith(hex, targetHex, ratio) {
+    const parse = h => {
+        const s = String(h || '').replace('#', '');
+        return s.length === 6 ? [0, 2, 4].map(i => parseInt(s.slice(i, i + 2), 16)) : null;
+    };
+    const a = parse(hex), b = parse(targetHex);
+    if (!a || !b) return hex;
+    const ch = a.map((v, i) => Math.max(0, Math.min(255, Math.round(v * (1 - ratio) + b[i] * ratio))));
+    return '#' + ch.map(v => v.toString(16).padStart(2, '0')).join('');
+}
+// 给标签 chip 写入基础色及 hover/选中变暗所需的预算色变量（CSS 仅引用变量，无需 color-mix/filter）
+function setTagChipColors(el, bg, fg) {
+    el.style.setProperty('--tag-bg', bg);
+    el.style.setProperty('--tag-fg', fg);
+    el.style.setProperty('--tag-bg-hover', mixHexWith(bg, '#ffffff', 0.10));
+    el.style.setProperty('--tag-bg-dim', mixHexWith(bg, '#000000', 0.40));
+    el.style.setProperty('--tag-fg-dim', mixHexWith(fg, '#000000', 0.40));
+}
 
 // 按当前标签池渲染迷你面板的可选项（path = 当前行目录路径）
 function renderFavTagPanelList(rowEl) {
@@ -316,13 +656,11 @@ function renderFavTagPanelList(rowEl) {
         const item = document.createElement('button');
         item.type = 'button';
         item.className = 'fav-tag-pick' + (selectedLower.includes(t.name.toLowerCase()) ? ' selected' : '');
-        item.style.setProperty('--tag-bg', t.color);
-        item.style.setProperty('--tag-fg', tagTextColor(t.color));
+        setTagChipColors(item, t.color, tagTextColor(t.color));
 
         const label = document.createElement('span');
         label.className = 'fav-tag-pick-name';
         label.textContent = t.name;
-        item.title = t.name;
         item.appendChild(label);
 
         // 右侧白色对勾：仅选中态可见（未选中保留占位不跳动），父级不用 filter，对勾保持原生纯白
@@ -400,12 +738,14 @@ let favTagClosedAt = 0;
 window.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || !favTagPanel.classList.contains('open')) return;
     if (favTagPanel.contains(e.target)) return;   // 点在面板内部：正常放行
+    if (e.target.closest && e.target.closest('#tag-manager-overlay, #tag-delete-confirm-overlay, #tag-color-pop')) return;
     favTagClosedAt = performance.now();
     closeFavTagPanel();
     e.preventDefault();
     e.stopPropagation();
 }, true);
 window.addEventListener('click', (e) => {
+    if (e.target && e.target.closest && e.target.closest('#tag-manager-overlay, #tag-delete-confirm-overlay, #tag-color-pop')) return;
     if (performance.now() - favTagClosedAt < 500) {
         favTagClosedAt = 0;
         e.preventDefault();
@@ -568,7 +908,9 @@ function makeFavDraggable(li, path) {
             const vis = rows.map(r => r.dataset.favPath);
             const moved = vis.splice(from, 1)[0];
             vis.splice(insertAt > from ? insertAt - 1 : insertAt, 0, moved);
-            saveFavDirs(favSortDesc ? vis.reverse() : vis);
+            // 筛选生效时 DOM 只有可见子集，绝不能直接覆盖收藏数组（会删掉未匹配收藏）：用槽位填回合并写回
+            saveFavDirs(activeFilterPicked.size > 0 ? mergeVisibleOrderIntoFavs(vis)
+                : (favSortDesc ? vis.reverse() : vis));
             favUndo = null;
             renderFavList();   // 重渲染（滚动位置由既有 capture/restore 机制保持）
         }
@@ -635,6 +977,7 @@ async function renderDirectory(dirPath, opts) {
         lastRenderedDir = info.path;
     }
     viewingFavList = false;        // renderDirectory 渲染的是真实目录内容，不再是收藏清单
+    closeFavFilterPanel();         // 进入任何目录（含收藏目录/全部目录）后筛选按钮已移除，收起其面板
     // 还原滚动位置：切标签=原样带走切换前位置(不跳)；目录导航=有记录回到进入点，否则回顶部
     if (favSortBtn) favSortBtn.classList.remove('show');   // 浏览真实目录（含「全部」）时隐藏排序按钮
     carryOrRestore(opts, info.path); displayedPath = info.path;
