@@ -8,6 +8,8 @@ import os
 import re
 import string
 import sys
+import threading
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from functools import cmp_to_key
 from urllib.parse import quote
@@ -175,6 +177,17 @@ def _size_pool_size() -> int:
     return min(16, max(4, (os.cpu_count() or 4) * 2))
 
 
+# —— 目录清单缓存（性能审计与优化方案.md §4.3）——
+# 读全部文件头占 list_images 端到端耗时 90% 以上（300 张 59~224ms），每次点击全量重做；
+# 按「目录 + 目录 mtime」缓存结果：目录内增/删/改名文件必改 mtime → 自动失效；
+# 图片被原地编辑（内容变、文件名不变）时宽高元数据可能过期——看图器场景极罕见，接受。
+# LRU 封顶 8 个目录防内存膨胀；js_api 在线程池并发调用，需加锁。
+# base_url 进程内恒定（启动时随机端口），一并入 key 防异常调用串缓存。
+_LIST_CACHE_MAX = 8
+_list_cache: OrderedDict[tuple, tuple[float, list[dict]]] = OrderedDict()
+_list_cache_lock = threading.Lock()
+
+
 def list_images(dir_path: str, base_url: str) -> list[dict]:
     """
     列出目录中所有图片的详细信息（主预览区用）。
@@ -189,6 +202,20 @@ def list_images(dir_path: str, base_url: str) -> list[dict]:
         - thumb_url: 缩略图 HTTP 地址
         - width/height: 图片像素尺寸
     """
+    # 缓存命中：目录 mtime 未变 → 直接返回上次结果（亚毫秒，省掉全部文件头读取）。
+    # mtime 在扫描前取：扫描期间目录若有变动，下次调用 stat 到新 mtime 必不命中 → 重扫，保守安全。
+    cache_key = (os.path.normcase(os.path.abspath(dir_path)), base_url)
+    try:
+        dir_mtime = os.stat(dir_path).st_mtime
+    except OSError:
+        dir_mtime = None   # 目录不存在/无权限：不缓存，下方 scandir 同样失败返回 []
+    if dir_mtime is not None:
+        with _list_cache_lock:
+            hit = _list_cache.get(cache_key)
+            if hit is not None and hit[0] == dir_mtime:
+                _list_cache.move_to_end(cache_key)
+                return hit[1]
+
     # ③-1 os.scandir 一次遍历筛出图片文件（自带类型判断，省逐条 isfile）
     try:
         with os.scandir(dir_path) as it:
@@ -223,5 +250,12 @@ def list_images(dir_path: str, base_url: str) -> list[dict]:
             'height': height,
             'thumb_url': f'{base_url}/thumb?path={encoded_path}',
         })
+
+    if dir_mtime is not None:
+        with _list_cache_lock:
+            _list_cache[cache_key] = (dir_mtime, results)
+            _list_cache.move_to_end(cache_key)
+            while len(_list_cache) > _LIST_CACHE_MAX:
+                _list_cache.popitem(last=False)   # 淘汰最久未用目录
 
     return results

@@ -16,26 +16,39 @@ const emptyHint = document.getElementById('empty-hint');
 const emptyImage = document.getElementById('empty-image');
 
 function renderImageStrip(items) {
-    viewer.querySelector('#image-strip')?.remove(); // 清空旧图片条
-
-    const strip = document.createElement('div');
-    strip.id = 'image-strip';
-
-    for (const item of items) {
-        const img = document.createElement('img');
-        img.src = item.url;
-        img.loading = 'lazy'; // 浏览器原生懒加载
-        img.alt = item.name;
-        img.draggable = false; // 禁原生“拖图片”，左键拖拽按设定执行拖动或缩放（配合 CSS user-drag:none）
-        img.dataset.name = item.name;
-        // 预设宽高比：未解码时高度也正确，滚动定位与缩放锚定不漂移
-        img.style.aspectRatio = `${item.width} / ${item.height}`;
-        strip.appendChild(img);
+    // 原地复用节点，不「删旧条插新条」：Chromium 在滚动容器内容整体替换时会把新条全部
+    // 懒加载图判入加载队列，导致整夹原图全量下载（见 性能审计与优化方案.md §2.1）；
+    // 复用旧节点仅换 src 可完全避开该触发条件（§4.2，E5/E7/E8/E9 实测验证）。
+    let strip = viewer.querySelector('#image-strip');
+    if (!strip) {
+        strip = document.createElement('div');
+        strip.id = 'image-strip';
+        viewer.appendChild(strip);
     }
+
+    const imgs = [...strip.querySelectorAll('img')];
+    items.forEach((item, i) => {
+        let img = imgs[i];
+        if (!img) {
+            img = document.createElement('img');
+            img.loading = 'lazy'; // 浏览器原生懒加载
+            img.draggable = false; // 禁原生“拖图片”，左键拖拽按设定执行拖动或缩放（配合 CSS user-drag:none）
+            strip.appendChild(img);
+        }
+        if (img.dataset.name !== item.name) {
+            img.loading = 'lazy';  // 复位：旧节点可能被跳转标记过 eager，换内容后恢复懒加载
+            img.src = item.url;
+            img.alt = item.name;
+            img.dataset.name = item.name;
+        }
+        // 同名节点跳过 src 赋值（同目录同文件 URL 必相同），避免无谓重载；
+        // 宽高比始终同步：预设后未解码时高度也正确，滚动定位与缩放锚定不漂移
+        img.style.aspectRatio = `${item.width} / ${item.height}`;
+    });
+    for (let i = items.length; i < imgs.length; i++) imgs[i].remove(); // 新目录图更少：删尾部多余节点
 
     emptyHint.style.display = 'none';
     if (emptyImage) emptyImage.style.display = 'none';   // 空态提示图与文字同进同退
-    viewer.appendChild(strip);
     viewer.classList.add('has-images');
     syncScrollUi();
 }
@@ -45,9 +58,13 @@ function renderImageStrip(items) {
 //   短暂静置后从新图片顶部继续播放；跨目录：视为内容重置，维持原样彻底停止。
 let currentDirPath = null; // 主区当前展示的目录（由缩略图点击写入）
 
-// 预加载单张图：把目标图字节先拉进浏览器缓存，之后 renderImageStrip 新建的同 src <img> 会立即 complete。
+// 侧栏跳转令牌（与 pageJumpSeq 同理）：await（API/预加载）期间若又发起新跳转，只认最新那次，
+// 避免旧的过期跳转在新跳转落定后才完成、把画面又滚回旧目标（含跨目录连点交错）。
+let openSeq = 0;
+
+// 预加载单张图：把目标图字节先拉进浏览器缓存，之后图片条里同 src 的 <img> 会立即 complete。
 // 目的：跳转前目标图尚未下载（跨目录、或同目录跳到从未进过视口的远处懒加载图）时，
-// 重建整条后立刻滚过去会空一帧（闪烁）；预加载让旧内容一直显示到目标就绪，替换瞬间直接画出、不闪。
+// 换内容后立刻滚过去会空一帧（闪烁）；预加载让旧内容一直显示到目标就绪，替换瞬间直接画出、不闪。
 // 已缓存的近处跳转几乎瞬时 resolve，不额外等待；加载失败(onerror)也 resolve，绝不卡在旧内容上。
 function preloadImage(url) {
     return new Promise((resolve) => {
@@ -59,17 +76,35 @@ function preloadImage(url) {
 }
 
 async function openImagesAt(dirPath, imageName) {
+    const seq = ++openSeq;
     if (dirPath === currentDirPath) {
         pauseAutoScroll();   // 同目录：短暂让位，跳转落定后自动续播（未播放时空转）
+        // 快速路径：复用现有图片条，不调 API、不预加载、不重建（重建会触发整夹下载，见 §2.1）。
+        // 目标已加载时 find+滚动+UI 刷新实测 ~1ms，完整流程 ~94ms（性能审计与优化方案.md §4.1）。
+        const target = getImageElements().find((el) => el.dataset.name === imageName);
+        if (target) {
+            if (!(target.complete && target.naturalWidth > 0)) {
+                target.loading = 'eager';      // 与 jumpToPage 同款：取消懒加载，配合预加载字节滚入即出
+                await preloadImage(target.src);
+                if (seq !== openSeq) return;   // 期间已发起更新的跳转：丢弃这次过期滚动
+                if (!target.isConnected) return;
+            }
+            scrollImageToTop(target);
+            syncScrollUi();
+            return;
+        }
+        // 目标不在当前条里（磁盘上文件被删/改名）：落入下方完整流程重查清单
     } else {
         stopAutoScroll();    // 跨目录：内容重置，彻底停止播放
     }
     const items = await MockAPI.listImages(dirPath);
+    if (seq !== openSeq) return;   // 期间已发起更新的跳转（跨目录连点交错）：丢弃
     if (!items.length) return;
 
-    // 先把「要点开的那张」预加载好再重建整条：跨目录 / 同目录远跳都不再闪（目标已在缓存）。
+    // 先把「要点开的那张」预加载好再换内容：跨目录 / 同目录远跳都不再闪（目标已在缓存）。
     const targetItem = items.find((x) => x.name === imageName);
     if (targetItem) await preloadImage(targetItem.url);
+    if (seq !== openSeq) return;
 
     renderImageStrip(items);
     currentDirPath = dirPath;
