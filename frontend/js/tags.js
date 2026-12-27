@@ -125,12 +125,21 @@ function countDirsUsingTag(name) {
 function notifyTagsChanged() {
     window.dispatchEvent(new CustomEvent('tagschanged'));
 }
-// 目录已选中的标签定义数组（按标签池顺序返回 [{name, color}]，自动忽略已被删除的标签名）
+// 目录已选中的标签定义数组（按该目录添加/点选顺序返回 [{name, color}]，自动忽略已被删除的标签名）
 function getTagDefsForDir(path) {
     const names = loadDirTagsMap()[dirTagsKey(path)] || [];
     if (!names.length) return [];
-    const lower = names.map(n => n.toLowerCase());
-    return getTags().filter(t => lower.includes(t.name.toLowerCase()));
+    const defs = getTags();
+    const result = [];
+    const seen = new Set();
+    names.forEach(n => {
+        const key = n.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        const t = defs.find(d => d.name.toLowerCase() === key);
+        if (t) result.push(t);
+    });
+    return result;
 }
 // 切换目录是否拥有某标签 → 返回切换后是否拥有
 function toggleTagForDir(path, name) {
