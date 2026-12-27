@@ -242,7 +242,7 @@
     position: fixed;
     z-index: 80;
     display: none;                 /* 打开时 JS 置 grid */
-    grid-template-columns: repeat(4, 30px);
+    grid-template-columns: repeat(5, 30px);
     gap: 8px;
     padding: 10px;
     background: var(--bg-sidebar);

@@ -15,10 +15,10 @@ function tagNameWeight(str) {
     return w;
 }
 
-// 预设标签色板（8 色，4 列 × 2 行）：文字颜色由 tagTextColor 自动适配
+// 预设标签色板（10 色，5 列 × 2 行）：首行末格粉色、次行末格默认灰；文字颜色由 tagTextColor 自动适配
 const TAG_PRESET_COLORS = [
-    '#ED1C24', '#F7C500', '#FF7F27', '#22B14C',
-    '#00A2E8', '#3F48CC', '#A349A4', '#FFFFFF',
+    '#ED1C24', '#F7C500', '#FF7F27', '#22B14C', '#EF88BE',
+    '#00A2E8', '#3F48CC', '#A349A4', '#FFFFFF', TAG_DEFAULT_COLOR,
 ];
 
 // 标签文字色：纯白底用深灰字体；其余颜色（含金/灰/橙/绿）统一用白色字体（兜底亮度规则仍保留）
@@ -198,7 +198,6 @@ TAG_PRESET_COLORS.forEach(color => {
     sw.className = 'tag-swatch';
     sw.style.background = color;
     sw.dataset.color = color;
-    sw.title = color;
     sw.addEventListener('click', (e) => {
         e.stopPropagation();
         tagDraftColor = color;
