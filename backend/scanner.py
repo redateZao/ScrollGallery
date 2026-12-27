@@ -80,16 +80,12 @@ def _parent_path(dir_path: str) -> str | None:
     """
     if dir_path == '':
         return None
-    # 盘符根目录：匹配 'X:\' 形式
-    if len(dir_path) == 3 and dir_path[1] == ':' and dir_path[2] == '\\':
+    norm = os.path.normpath(dir_path)   # 兼容正斜杠分隔、尾部斜杠与 '..' 段
+    stripped = norm.rstrip('\\')
+    # 盘符根 'C:\' 或 UNC 共享根 '\\server\share'：父级回到根级盘符列表 ''
+    if (len(stripped) == 2 and stripped[1] == ':') or (stripped.startswith('\\\\') and stripped.count('\\') == 3):
         return ''
-    # 去掉尾部反斜杠后截断
-    normalized = dir_path.rstrip('\\')
-    idx = normalized.rfind('\\')
-    if idx <= 2:
-        # 截到盘符根，如 'C:\Users' → 'C:\'
-        return normalized[:3]
-    return normalized[:idx]
+    return os.path.dirname(stripped) or ''
 
 
 def _is_image_file(filename: str) -> bool:
@@ -165,11 +161,43 @@ def list_directory(dir_path: str, base_url: str = '', thumb_base_url: str | None
     }
 
 
+def list_first_thumb(dir_path: str, thumb_base_url: str | None = None) -> str | None:
+    """只返回目录内自然排序第 1 张图片的缩略图 URL（收藏封面 / 目录悬浮封面用）。
+    只收集图片文件名排序取首个，不构造目录列表与全量图片对象、不读图片头，
+    URL 生成规则与 list_directory 完全一致（可直接共用前端封面缓存）。"""
+    if not dir_path:
+        return None
+    names = []
+    try:
+        with os.scandir(dir_path) as it:
+            for entry in it:
+                try:
+                    if entry.is_file() and _is_image_file(entry.name):
+                        names.append(entry.name)
+                except OSError:
+                    continue
+    except (PermissionError, FileNotFoundError, OSError):
+        return None
+    if not names:
+        return None
+    names.sort(key=cmp_to_key(_cmp_names))
+    first_path = os.path.join(dir_path, names[0])
+    thumb_base = thumb_base_url if thumb_base_url is not None else ''
+    return f'{thumb_base}/thumb?path={quote(first_path, safe="")}'
+
+
 def _read_size(file_path: str):
-    """读取图片像素尺寸（仅解析文件头，不解码全图）；失败返回 None 供上层跳过。"""
+    """读取图片像素尺寸（仅解析文件头，不解码全图）；EXIF 旋转 90°/270° 的图交换宽高；失败返回 None。"""
     try:
         with Image.open(file_path) as img:
-            return img.size
+            w, h = img.size
+            try:
+                orientation = img.getexif().get(274)
+            except Exception:
+                orientation = None
+            if orientation in (5, 6, 7, 8):
+                return (h, w)
+            return (w, h)
     except Exception:
         return None
 
@@ -230,33 +258,38 @@ def _scan_images(dir_path: str, base_url: str, abort_check=None,
     full_paths = [os.path.join(dir_path, n) for n in names]
 
     # ③-2 线程池并发读尺寸：Image.open 只解析文件头（IO 密集，GIL 大部分时间释放），
-    #     几百张时总耗时明显缩短；ex.map 保序，读失败返回 None 后跳过（维持原“损坏文件跳过”语义）
-    with ThreadPoolExecutor(max_workers=_size_pool_size()) as ex:
+    #     几百张时总耗时明显缩短；ex.map 保序；读不出文件头的损坏图保留占位（broken=True）不剔除，避免页码错位
+    ex = ThreadPoolExecutor(max_workers=_size_pool_size())
+    try:
         if abort_check is None:
             dims = list(ex.map(_read_size, full_paths))
         else:
             dims = []
             for i in range(0, len(full_paths), _WARMUP_BATCH):
                 if abort_check():
-                    ex.shutdown(wait=False, cancel_futures=True)   # 取消未跑的批；在跑的 ≤16 张自然收尾
-                    return None
+                    return None   # 取消未跑的批；由 finally 的 shutdown(wait=False) 收尾，不被 with 阻塞
                 batch = [ex.submit(_read_size, p) for p in full_paths[i:i + _WARMUP_BATCH]]
                 dims.extend(f.result() for f in batch)
+    finally:
+        # 正常路径所有 Future 均已完成，立即返回；让位中止时也不等待在跑批，避免预热让位卡在 with __exit__
+        ex.shutdown(wait=False, cancel_futures=True)
 
     thumb_base = thumb_base_url if thumb_base_url is not None else base_url
     results = []
     for name, full_path, dim in zip(names, full_paths, dims):
-        if dim is None:
-            continue
-        width, height = dim
         encoded_path = quote(full_path, safe='')
-        results.append({
+        item = {
             'name': name,
             'url': f'{base_url}/image?path={encoded_path}',
-            'width': width,
-            'height': height,
+            'width': 400,
+            'height': 300,
             'thumb_url': f'{thumb_base}/thumb?path={encoded_path}',
-        })
+        }
+        if dim is None:
+            item['broken'] = True   # 损坏占位：前端直接显示灰色损坏块，不请求坏图 URL
+        else:
+            item['width'], item['height'] = dim
+        results.append(item)
     return results
 
 
@@ -272,10 +305,10 @@ def list_images(dir_path: str, base_url: str, abort_check=None,
         thumb_base_url: 缩略图 HTTP 服务基础 URL；None 时回退用 base_url
 
     返回:
-        [{ name, url, width, height, thumb_url }]（按文件名排序）
+        [{ name, url, width, height, thumb_url, broken? }]（按文件名排序，损坏图保留原位并带 broken=True）
         - url: 原图 HTTP 地址（base_url）
         - thumb_url: 缩略图 HTTP 地址（thumb_base_url）
-        - width/height: 图片像素尺寸
+        - width/height: 图片像素尺寸（损坏图给默认 400×300 占位比例）
     """
     thumb_base = thumb_base_url if thumb_base_url is not None else base_url
     cache_key = (os.path.normcase(os.path.abspath(dir_path)), base_url, thumb_base)

@@ -36,19 +36,26 @@ function tagTextColor(hex) {
 }
 
 // ===== 标签数据模型（独立持久化于 localStorage；后续「给目录分配标签」直接复用这几个函数） =====
+// 内存缓存：所有写操作都经 saveTags / saveDirTagsMap 同步更新缓存并落盘，
+// 避免逐行渲染时反复 localStorage.getItem + JSON.parse 整份数据。
+let _tagsCache = null;
+let _dirTagsCache = null;
 function getTags() {
+    if (_tagsCache) return _tagsCache;
     const raw = loadJSON(TAG_STORAGE_KEY, []);
     if (!Array.isArray(raw)) return [];
-    return raw.filter(t => t && typeof t.name === 'string' && t.name.trim())
+    _tagsCache = raw.filter(t => t && typeof t.name === 'string' && t.name.trim())
         .slice(0, TAG_MAX_COUNT)
         .map(t => {
             const c = typeof t.color === 'string' ? t.color : TAG_DEFAULT_COLOR;
             // 旧预设黄 #FFC90E 已替换为金色 #F7C500：已存标签一并映射为新金色，无需重建
             return { name: t.name.trim(), color: c.toLowerCase() === '#ffc90e' ? '#F7C500' : c };
         });
+    return _tagsCache;
 }
 function saveTags(list) {
     saveJSON(TAG_STORAGE_KEY, list);
+    _tagsCache = list;
 }
 // 同名判定：去首尾空白、忽略英文字母大小写（避免 Work / work 混淆）
 function findTagByName(list, name) {
@@ -90,16 +97,19 @@ function dirTagsKey(path) {
     return String(path || '').toLowerCase();
 }
 function loadDirTagsMap() {
+    if (_dirTagsCache) return _dirTagsCache;
     const raw = loadJSON(DIR_TAGS_STORAGE_KEY, {});
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
     const clean = {};
     Object.keys(raw).forEach(k => {
         if (Array.isArray(raw[k])) clean[k] = raw[k].filter(n => typeof n === 'string');
     });
+    _dirTagsCache = clean;
     return clean;
 }
 function saveDirTagsMap(map) {
     saveJSON(DIR_TAGS_STORAGE_KEY, map);
+    _dirTagsCache = map;
 }
 // 统计当前有多少个目录分配了指定标签（忽略名称大小写），供删除前二次确认检查使用
 function countDirsUsingTag(name) {
@@ -418,6 +428,8 @@ window.addEventListener('keydown', (e) => {
             e.preventDefault();
             closeTagDeleteConfirm();
         } else if (e.key === 'Enter') {
+            // 焦点在按钮上交给原生点击：默认焦点在「取消」，按 Enter 应取消而不是误删
+            if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
             e.preventDefault();
             runPendingTagDelete();
         }

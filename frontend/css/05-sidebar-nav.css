@@ -368,12 +368,12 @@
     cursor: pointer;
 }
 
-/* 目录右下角三点「更多」按钮（纯展示）：位于星星点击框正下方、无边框、灰色点 */
+/* 目录右下角标签「吊牌」按钮：位于星星点击框正下方、无边框、灰色线性吊牌；36px 高点击框 */
 .fav-more-btn {
     flex-shrink: 0;
     width: calc(40px + var(--font-offset));
-    height: calc(28px + var(--font-offset));
-    padding: 3px 7px;
+    height: calc(36px + var(--font-offset));
+    padding: 6px 10px;            /* 点击框加高，内边距同步加大使内部吊牌图标保持小巧居中 */
     border: 1px solid transparent; /* 无边框（透明边框占位，保持 content 区尺寸稳定） */
     border-radius: 6px;
     background: transparent;
@@ -786,6 +786,17 @@
     display: block;
 }
 
+/* 损坏缩略图占位：纯黑底居中放 damage.png 小图标，不附文字（覆盖 hover 底色保持纯黑稳定） */
+.thumb-box.thumb-broken,
+.thumb-item:hover .thumb-box.thumb-broken {
+    background-color: #000000;
+}
+.thumb-box.thumb-broken img.broken-icon {
+    width: 45%;
+    height: auto;
+    object-fit: contain;
+}
+
 .thumb-item:hover .thumb-box {
     border-color: rgb(54,54,55);
     background: rgba(255, 255, 255, 0.08);
@@ -812,7 +823,6 @@
     padding: 6px 10px;
     border-radius: 6px;
     background: #2b2b2e;
-    border: 1px solid rgba(255, 255, 255, 0.12);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
     color: #e8e8e8;
     font-size: calc(14px + var(--font-offset));   /* 与目录名字号一致：默认「大」档 = 17px，随字号档同步缩放 */

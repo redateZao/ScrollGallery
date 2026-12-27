@@ -4,7 +4,9 @@
 function loadSetting(key, fallback) {
     try {
         const v = localStorage.getItem(key);
-        return v === null ? fallback : Number(v);
+        if (v === null) return fallback;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fallback;   // 坏数据产生 NaN/Infinity 时回退默认，防后续档位表越界
     } catch (e) { return fallback; }
 }
 

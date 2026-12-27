@@ -1,8 +1,8 @@
 """
 缩略图生成与缓存模块。
-为侧栏网格提供下采样小图（长边 ≤ 300px），避免浏览器加载原图。
+为侧栏网格提供下采样小图（长边 ≤ 600px），避免浏览器加载原图。
 GIF 取首帧，输出统一为 JPEG（quality=80）。
-缓存分两级：内存 LRU（进程内）+ 磁盘缓存（跨重启）；生成时对 JPEG/PNG 走降采样解码（draft）省 CPU。
+缓存分两级：内存 LRU（进程内）+ 磁盘缓存（跨重启）；生成时对 JPEG 走降采样解码（draft）省 CPU。
 """
 
 import hashlib
@@ -11,7 +11,7 @@ import os
 import threading
 from collections import OrderedDict
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from backend.paths import get_data_root
 
@@ -26,7 +26,7 @@ CACHE_MAX_ENTRIES = 200       # 内存 LRU 上限，防止内存膨胀
 # 第二次及以后浏览同目录近乎即时。为避免无限增长，设容量上限并做 LRU 淘汰（按访问时间）。
 DISK_CACHE_MAX_BYTES = 100 * 1024 * 1024   # 磁盘缓存上限 100MB（约 1800 张），超出删最久未访问的
 DISK_EVICT_CHECK_EVERY = 64                # 每写入 N 张触发一次淘汰扫描（避免每次写盘都扫目录）
-THUMB_VERSION = '1'                        # 生成参数版本号：改了尺寸/质量就 +1，旧条目自然失效被 LRU 挤掉
+THUMB_VERSION = '2'                        # 生成参数版本号：改了尺寸/质量/方向与透明处理就 +1，旧条目自然失效被 LRU 挤掉
 
 
 def _cache_root() -> str:
@@ -46,17 +46,21 @@ _disk_writes_since_evict = 0
 _disk_lock = threading.Lock()
 _disk_dir_ready = False
 
+# 缩略图生成 single-flight：同一缓存目标并发 miss 只解码算一次，其余请求线程等待共享结果
+_gen_inflight: dict[str, tuple[threading.Event, list]] = {}
+_gen_inflight_lock = threading.Lock()
+
 
 def _generate_thumb(file_path: str) -> bytes:
     """
     生成缩略图字节流（JPEG 格式）。
-    - 使用 Pillow thumbnail() 等比缩放
+    - 使用 Pillow thumbnail() 等比缩放，并按 EXIF 方向转正（与主图浏览器渲染方向一致）
     - GIF 自动取首帧（Image.open 默认行为）
-    - 透明通道图片先贴到深色背景再转 JPEG
+    - 透明通道图片（含带 tRNS 的 P 模式）先贴到深色背景再转 JPEG
     """
     with Image.open(file_path) as img:
-        # ④-1 降采样解码：JPEG/PNG 在解码阶段就按目标尺寸缩小(1/2·1/4·1/8)，
-        # 避免把 4000px 大图整幅解码后再缩小——少解数倍像素，更快更省内存。
+        # ④-1 降采样解码：仅 JPEG 在解码阶段按目标尺寸缩小(1/2·1/4·1/8)，省 CPU 与内存；
+        # PNG/WebP 不支持 draft（静默无效），走完整解码后缩放。
         # mode 传 None：不改色彩空间（保留 alpha 供下面透明合成），只做尺寸缩减。
         try:
             img.draft(None, THUMB_MAX_SIZE)
@@ -67,20 +71,24 @@ def _generate_thumb(file_path: str) -> bytes:
         if hasattr(img, 'n_frames') and img.n_frames > 1:
             img.seek(0)
 
-        # 转为 RGB（处理 RGBA/P/LA 等模式）
-        if img.mode in ('RGBA', 'LA', 'PA'):
+        # 转为 RGB（处理透明通道、16 位灰度、P/L 等模式）
+        if img.mode in ('RGBA', 'LA', 'PA') or (img.mode == 'P' and 'transparency' in img.info):
             # 有透明通道：贴到深色背景
             background = Image.new('RGB', img.size, THUMB_BG_COLOR)
             # 需要先把 img 转为 RGBA 以获取 alpha 通道
             rgba = img.convert('RGBA')
             background.paste(rgba, mask=rgba.split()[-1])  # 用 alpha 通道作蒙版
-            rgb_img = background
+            rgb_src = background
+        elif img.mode.startswith('I;16'):
+            # 16 位灰度：线性归一化到 0~255，避免直接 convert('RGB') 截断成全白
+            rgb_src = img.convert('I').point(lambda p: p * (255.0 / 65535.0)).convert('RGB')
         elif img.mode != 'RGB':
-            rgb_img = img.convert('RGB')
+            rgb_src = img.convert('RGB')
         else:
-            rgb_img = img.copy()  # copy 以便在 with 块外使用
+            rgb_src = img
 
-        # 等比缩放
+        # 先按 EXIF 转正（此时已是 RGB，不依赖 P 模式调色板信息），再等比缩放
+        rgb_img = ImageOps.exif_transpose(rgb_src)
         rgb_img.thumbnail(THUMB_MAX_SIZE, Image.LANCZOS)
 
         # 输出为 JPEG 字节流
@@ -100,9 +108,9 @@ def _ensure_disk_dir() -> None:
     if not _disk_dir_ready:
         try:
             os.makedirs(_DISK_CACHE_DIR, exist_ok=True)
+            _disk_dir_ready = True   # 仅成功时标记就绪；失败留待下次写入重试，不静默禁用整进程磁盘缓存
         except OSError:
             pass
-        _disk_dir_ready = True
 
 
 def _remember_in_memory(file_path: str, mtime: float, data: bytes) -> None:
@@ -126,13 +134,21 @@ def _write_disk(path: str, data: bytes) -> None:
     """原子写入磁盘缓存（先写 .tmp 再 replace），并按节流触发 LRU 淘汰。"""
     global _disk_writes_since_evict
     _ensure_disk_dir()
-    tmp = path + '.tmp'
+    tmp = f'{path}.{os.getpid()}.{threading.get_ident()}.tmp'   # 按线程区分临时名，避免并发写互相截断
+    ok = False
     try:
         with open(tmp, 'wb') as f:
             f.write(data)
         os.replace(tmp, path)
+        ok = True
     except OSError:
         return
+    finally:
+        if not ok:
+            try:
+                os.remove(tmp)   # 写失败不留 .tmp 残骸
+            except OSError:
+                pass
     with _disk_lock:
         _disk_writes_since_evict += 1
         if _disk_writes_since_evict >= DISK_EVICT_CHECK_EVERY:
@@ -202,11 +218,34 @@ def get_thumbnail(file_path: str) -> bytes:
         _remember_in_memory(file_path, mtime, disk_bytes)
         return disk_bytes
 
-    # 3. 现算（锁外执行，避免阻塞其他并发请求）
-    thumb_bytes = _generate_thumb(file_path)
-    _remember_in_memory(file_path, mtime, thumb_bytes)
-    _write_disk(disk_path, thumb_bytes)
-    return thumb_bytes
+    # 3. 现算（single-flight：同 key 并发 miss 只算一次，其余请求等结果，避免重复整图解码）
+    with _gen_inflight_lock:
+        entry = _gen_inflight.get(disk_path)
+        if entry is None:
+            entry = (threading.Event(), [None])
+            _gen_inflight[disk_path] = entry
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        entry[0].wait()
+        res = entry[1][0]
+        if isinstance(res, Exception):
+            raise res
+        return res
+    try:
+        thumb_bytes = _generate_thumb(file_path)
+        _remember_in_memory(file_path, mtime, thumb_bytes)
+        _write_disk(disk_path, thumb_bytes)
+        entry[1][0] = thumb_bytes
+        return thumb_bytes
+    except Exception as e:
+        entry[1][0] = e
+        raise
+    finally:
+        with _gen_inflight_lock:
+            _gen_inflight.pop(disk_path, None)
+        entry[0].set()
 
 
 def get_cache_stats() -> dict:

@@ -177,6 +177,7 @@ function endThumbDrag() {
     pageJumpDragging = false;
     document.removeEventListener('mousemove', onThumbDragMove);
     document.removeEventListener('mouseup', endThumbDrag);
+    window.removeEventListener('blur', endThumbDrag);
 }
 
 // 按下轨道任意处即进入拖动（与原生 <input type=range> 行为一致：支持点击、拖动、点击后不松手继续拖）：
@@ -203,6 +204,7 @@ pageJumpTrack.addEventListener('mousedown', (e) => {
     pageJumpDragging = true;
     document.addEventListener('mousemove', onThumbDragMove);
     document.addEventListener('mouseup', endThumbDrag);
+    window.addEventListener('blur', endThumbDrag);   // 按住时窗口失焦：收尾防拖动残留
 });
 
 // ---- 左右箭头：仅翻动进度条显示的页区间，不触发跳转（需求②）----

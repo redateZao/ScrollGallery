@@ -21,6 +21,14 @@ const MockAPI = {
     },
 
     /**
+     * 只取目录自然排序首图的缩略图 URL（收藏封面/悬浮封面用）。
+     * 返回字符串 URL 或 null（无图），避免完整 listDirectory 的全量回传。
+     */
+    async getFirstThumb(dirPath) {
+        return await window.pywebview.api.get_first_thumb(dirPath);
+    },
+
+    /**
      * 预热目录的图片清单缓存（侧栏进目录时后台调用，fire-and-forget）。
      * 使首次点图直接命中后端缓存，消除全量扫描延迟；失败静默（点击路径会自行扫描）。
      */

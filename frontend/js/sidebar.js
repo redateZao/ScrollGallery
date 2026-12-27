@@ -218,6 +218,7 @@ async function renderFavList(opts) {
     opts = opts || {};
     if (!opts.tabSwitch) captureScroll();   // 记录离开视图的滚动位置（此刻旧内容仍在，读得到）
     const token = ++favRenderToken;         // 本次渲染令牌；若 await 期间又发起别的渲染则作废
+    dirRenderSeq++;                         // 同步作废可能在途的目录渲染，防止其稍后返回盖掉收藏清单
     // 按当前方向排列：降序=后收藏在前（反转存储数组），升序=先收藏在前（存储原序）。
     let favs = favSortDesc ? loadFavDirs().slice().reverse() : loadFavDirs();
     // 已生效筛选：只在收藏原主顺序上做过滤（保持相对顺序，不按标签重排）；0 匹配时走下方 .dir-empty「这里空空的」
@@ -225,23 +226,30 @@ async function renderFavList(opts) {
         const dirTagMap = loadDirTagsMap();
         favs = favs.filter(p => dirMatchesFilterMap(p, dirTagMap, activeFilterPicked, activeFilterMode));
     }
-    // 预览图先查内存缓存（favPreviewCache），命中的秒开、无需扫描；只对未命中的目录并发 listDirectory。
+    // 预览图先查内存缓存（favPreviewCache），命中的秒开、无需扫描；未命中只拉首图 URL（不拉全量目录数据）。
     // 预取期间保持旧视图原样，不做“先清空→await→再填充”，避免侧栏空白导致面包屑/缩略图闪/抖一下。
     const previews = new Array(favs.length).fill(null);
     const pending = [];
     favs.forEach((p, i) => {
         const key = p.toLowerCase();
-        if (favPreviewCache.has(key)) previews[i] = favPreviewCache.get(key);   // list_directory 的 images 已按自然序排好，取 [0]
+        if (favPreviewCache.has(key)) previews[i] = favPreviewCache.get(key);
         else pending.push({ i, path: p, key });
     });
     if (pending.length) {
-        // 单个目录扫描失败（无权限/已删除）catch 为 null → 记为无图占位，本次运行不再重复扫描
-        const infos = await Promise.all(pending.map(x => MockAPI.listDirectory(x.path).catch(() => null)));
+        // 单个目录查询失败（无权限/已删除）按无图处理；限 4 路并发，避免收藏多时瞬时拉起大量桥接线程扫盘
+        const results = new Array(pending.length).fill(null);
+        let nextIdx = 0;
+        const worker = async () => {
+            while (nextIdx < pending.length) {
+                const k = nextIdx++;
+                try { results[k] = await MockAPI.getFirstThumb(pending[k].path) || null; }
+                catch (e) { results[k] = null; }
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker));
         // await 期间可能已切到「全部」或进入某目录：令牌过期则丢弃，避免把收藏行插进别的视图
         if (token !== favRenderToken) return;
-        infos.forEach((info, k) => {
-            const images = info && info.images;
-            const url = (images && images.length) ? images[0].thumb_url : null;
+        results.forEach((url, k) => {
             favPreviewCache.set(pending[k].key, url);
             previews[pending[k].i] = url;
         });
@@ -329,13 +337,13 @@ function createFavEntry(name, previewUrl, path) {
     });
     sideCol.appendChild(slot);
 
-    // 三点「更多」按钮：位于目录右下角、星星点击框正下方；无边框、灰色点。
+    // 标签「吊牌」按钮：位于目录右下角、星星点击框正下方；无边框、灰色线性吊牌图标（36px 高点击框）。
     // 点击弹出标签选择迷你面板；仍需拦截 mousedown/click 冒泡，避免误触行拖拽或松开进入目录。
     const moreBtn = document.createElement('button');
     moreBtn.type = 'button';
     moreBtn.className = 'fav-more-btn';
     moreBtn.setAttribute('aria-label', '选择标签');
-    moreBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>`;
+    moreBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1.5" fill="currentColor" stroke="none"/></svg>`;
     moreBtn.addEventListener('mousedown', (e) => e.stopPropagation());
     moreBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1107,8 +1115,7 @@ function makeFavDraggable(li, path) {
     });
 }
 
-// 目录渲染序号：快速切换目录时作废旧渲染的预热请求（只有最新一次渲染才触发预热，
-// 后端 warmup 还有最新让位双保险）。与 favRenderToken 各管各的，互不影响。
+// 目录渲染序号：快速切换目录或切到收藏清单时作废在途的目录渲染结果与预热（与 favRenderToken 互相作废）
 let dirRenderSeq = 0;
 
 async function renderDirectory(dirPath, opts) {
@@ -1117,11 +1124,16 @@ async function renderDirectory(dirPath, opts) {
     const renderSeq = ++dirRenderSeq;
     if (!opts.tabSwitch) captureScroll();   // 切标签例外：不记录离开位置、不套用记忆
     favRenderToken++;               // 作废可能在途的收藏预取，避免它 await 回来后串画面
-    const info = await MockAPI.listDirectory(dirPath);
+    let info;
+    try {
+        info = await MockAPI.listDirectory(dirPath);
+    } catch (e) {
+        return;   // 桥接/扫描异常：保留当前画面，不产生未处理的 Promise rejection
+    }
+    if (renderSeq !== dirRenderSeq) return;   // await 期间已切到别的目录或收藏清单：过期结果直接丢弃
 
-    // 清单预热：进目录即后台预热图片详情缓存（fire-and-forget，不阻塞渲染），首次点图直接命中；
-    // 旧渲染的 await 回来时序号已过期 → 不再预热，避免快速切换时给已离开的目录白扫
-    if (info.images.length && renderSeq === dirRenderSeq) MockAPI.warmupImages(info.path);
+    // 清单预热：进目录即后台预热图片详情缓存（fire-and-forget，不阻塞渲染），首次点图直接命中
+    if (info.images.length) MockAPI.warmupImages(info.path);
 
     dirPathEl.textContent = '';
     const pathSpan = document.createElement('span');
@@ -1143,11 +1155,12 @@ async function renderDirectory(dirPath, opts) {
 
     // 子目录（根级时为盘符，用硬盘图标）
     const isDriveRoot = info.path === DRIVE_ROOT;
+    const favSet = new Set(loadFavDirs().map(p => p.toLowerCase()));   // 本次渲染只解析一次收藏表，避免逐行 JSON.parse
     for (const name of info.dirs) {
         const fullPath = isDriveRoot ? name : joinPath(info.path, name);
         const type = isDriveRoot ? 'drive' : 'dir';
         const icon = isDriveRoot ? DRIVE_ICON : FOLDER_ICON;
-        dirListEl.appendChild(createEntry(name, icon, type, () => renderDirectory(fullPath), null, isDriveRoot ? null : fullPath));
+        dirListEl.appendChild(createEntry(name, icon, type, () => renderDirectory(fullPath), null, isDriveRoot ? null : fullPath, favSet));
     }
 
     // 图片文件：缩略图网格（固定盒子 + 正下方序号）；单击进入预览并定位到该图。
@@ -1176,7 +1189,7 @@ function joinPath(parent, name) {
     return parent.endsWith('\\') ? parent + name : `${parent}\\${name}`;
 }
 
-function createEntry(name, iconSvg, type, onClick, onDblClick, favKey) {
+function createEntry(name, iconSvg, type, onClick, onDblClick, favKey, favSet) {
     const li = document.createElement('li');
     li.className = `dir-item ${type}`;
     li.innerHTML = iconSvg;
@@ -1190,7 +1203,7 @@ function createEntry(name, iconSvg, type, onClick, onDblClick, favKey) {
         // 点星 stopPropagation → 只切换收藏、不进入目录；点行其它处才导航。
         li.insertAdjacentHTML('beforeend', STAR_ICON);
         const star = li.querySelector('.dir-star');
-        if (isFavDir(favKey)) star.classList.add('faved');
+        if (favSet ? favSet.has(favKey.toLowerCase()) : isFavDir(favKey)) star.classList.add('faved');
         star.addEventListener('click', (e) => {
             e.stopPropagation();
             const nowFaved = toggleFavorite(favKey);
@@ -1208,19 +1221,37 @@ function createEntry(name, iconSvg, type, onClick, onDblClick, favKey) {
 // 图片缩略图格子：固定盒子内放预览图（object-fit:contain 使长图顶高、宽图顶两侧），盒子正下方显示自然序序号（1/2/3…，非真实文件名）。
 // 缩略图由后端 /thumb 路由提供（长边≤600px JPEG q80）。displayIndex 缺省时回退显示真实名（兼容其它调用）。
 // 单击即进入预览（与目录“单击进入”一致），按真实名定位。
+// 损坏缩略图内容：黑底盒子内居中放 damage.png 小图标（原比例），不附文字；已处理过的盒子不重复插入
+function showBrokenThumb(box) {
+    if (box.classList.contains('thumb-broken')) return;
+    box.classList.add('thumb-broken');
+    const icon = document.createElement('img');
+    icon.className = 'broken-icon';
+    icon.src = 'damage.png';
+    icon.alt = '';
+    box.replaceChildren(icon);
+}
+
 function createThumbItem(name, thumbUrl, dirPath, displayIndex) {
     const item = document.createElement('div');
     item.className = 'thumb-item';
 
     const box = document.createElement('div');
     box.className = 'thumb-box';
-    const img = document.createElement('img');
-    img.loading = 'lazy';    // 只加载滚进视口的缩略图
-    img.decoding = 'async';  // 解码不阻塞主线程
-    img.alt = '';            // 置空：不显示悬停提示（不弹出真实文件名）
-    img.src = thumbUrl;
-    img.addEventListener('error', () => { img.remove(); }); // 缩略图加载失败则留空盒子
-    box.appendChild(img);
+    if (thumbUrl) {
+        const img = document.createElement('img');
+        img.loading = 'lazy';    // 只加载滚进视口的缩略图
+        img.decoding = 'async';  // 解码不阻塞主线程
+        img.alt = '';            // 置空：不显示悬停提示（不弹出真实文件名）
+        img.src = thumbUrl;
+        img.addEventListener('error', () => {
+            // 损坏/缩略图生成失败：原位换成黑底小图标占位，不留空白盒、不重复重试
+            showBrokenThumb(box);
+        });
+        box.appendChild(img);
+    } else {
+        showBrokenThumb(box);
+    }
 
     const label = document.createElement('span');
     label.className = 'thumb-name';
@@ -1247,8 +1278,9 @@ function setDirFilter(mode) {
         // 收藏：若上次在收藏里打开了某目录则恢复它，否则显示收藏清单
         if (favBrowseDir !== null) renderDirectory(favBrowseDir, tabOpts);
         else renderFavList(tabOpts);
-    } else if (lastRenderedDir !== null) {
-        renderDirectory(lastRenderedDir, tabOpts);   // 全部：还原全部标签的目录
+    } else {
+        // 全部：还原全部标签的目录；启动首次目录尚未回来时（lastRenderedDir 仍为 null）回退持久化上次目录
+        renderDirectory(lastRenderedDir !== null ? lastRenderedDir : loadRaw(STORAGE_KEY, DRIVE_ROOT), tabOpts);
     }
 }
 
@@ -1351,7 +1383,7 @@ refitSidebarWidth();   // 启动算一次（settings.js 已先行把 --thumb-w �
         document.documentElement.style.setProperty('--sidebar-width', w + 'px');
     });
 
-    window.addEventListener('mouseup', () => {
+    const finishDrag = () => {
         if (!dragging) return;
         dragging = false;
         appEl.classList.remove('resizing');
@@ -1362,7 +1394,9 @@ refitSidebarWidth();   // 启动算一次（settings.js 已先行把 --thumb-w �
             && typeof window.applyManualSidebarWidth === 'function') {
             window.applyManualSidebarWidth(w);
         }
-    });
+    };
+    window.addEventListener('mouseup', finishDrag);
+    window.addEventListener('blur', finishDrag);   // 按住时切窗丢失 mouseup：同样收尾清拖拽态与文本禁选
 
     // 窗口缩放：手动档按新上限重算（能放下就回到记忆宽、放不下才夹），数字档仅临时夹取当前宽（均不覆盖已存的手动宽）
     window.addEventListener('resize', () => {
@@ -1428,9 +1462,9 @@ refitSidebarWidth();   // 启动算一次（settings.js 已先行把 --thumb-w �
 // ===== 目录名 / 面包屑自定义悬浮提示 =====
 // - 面包屑：完整路径，仅文字被截断时弹出（纯文字）。
 // - 收藏行 / 非「全部」视图下的目录行：完整目录名，仅文字被截断时弹出（纯文字）。
-// - 「全部」列表的普通目录行：「名字被截断」或「目录内有首图」即弹出；有首图时文字左侧带 3 行高的迷你封面。
-//   首图 URL 直接复用收藏列表的 favPreviewCache + MockAPI.listDirectory（后端只做目录列举、不读图片头，极轻）；
-//   未缓存时悬停立即后台拉取，350ms 到点后若仍在拉取则等结果就绪再一次性排版出框，避免带图/不带图中途跳宽。
+// - 「全部」列表的普通目录行：整行（含图标/上下边缘/右侧空白）悬停即生效，「名字被截断」或「目录内有首图」弹出；有首图时文字左侧带 3 行高的迷你封面。
+//   首图 URL 走轻量接口 MockAPI.getFirstThumb（只取自然序首图 URL），并复用收藏列表的 favPreviewCache；
+//   等鼠标停留满 350ms 仍在该行才发起查询（划过不停留零请求），查好后一次成型出框，避免带图/不带图中途跳宽。
 // 单例挂 document.body + position:fixed，不受侧栏 overflow 裁剪；放在侧栏左缘外侧（主预览区一侧），不遮上下相邻目录。
 (function initSidebarTextTooltip() {
     const sidebarEl = document.getElementById('sidebar');
@@ -1453,7 +1487,19 @@ refitSidebarWidth();   // 启动算一次（settings.js 已先行把 --thumb-w �
     let reqSeq = 0;             // 异步序号：切目标/隐藏后旧异步回调作废
 
     function findTarget(node) {
-        if (!node || !node.closest) return null;
+        if (!node || !node.closest || !sidebarEl.contains(node)) return null;
+        // 「全部」普通目录行：落在整行任意位置（图标、上下边缘、右侧空白）都算悬浮该行，文字仍取 .dir-name 供展示
+        const anyRow = node.closest('.dir-item');
+        if (anyRow && canHaveCoverPreview(anyRow)) {
+            const nameEl = anyRow.querySelector('.dir-name');
+            return nameEl ? { el: nameEl, row: anyRow } : null;
+        }
+        // 收藏目录行：悬在封面图（.fav-thumb）或名字文字上均取该行名字作提示；右侧星星/吊牌按钮与标签行不触发
+        if (anyRow && anyRow.classList.contains('fav-item')) {
+            const nameEl = anyRow.querySelector('.dir-name');
+            if (nameEl && (node.closest('.fav-thumb') || node.closest('.dir-name'))) return { el: nameEl, row: anyRow };
+            return null;
+        }
         const el = node.closest('.dir-name, .dir-path-text');
         if (!el || !sidebarEl.contains(el)) return null;
         if (el.classList.contains('dir-path-text')) {
@@ -1478,10 +1524,9 @@ refitSidebarWidth();   // 启动算一次（settings.js 已先行把 --thumb-w �
         const key = path.toLowerCase();
         if (favPreviewCache.has(key)) return Promise.resolve(favPreviewCache.get(key));
         if (previewInflight.has(key)) return previewInflight.get(key);
-        const p = MockAPI.listDirectory(path)
-            .then(info => {
-                const imgs = info && info.images;
-                const url = (imgs && imgs.length) ? imgs[0].thumb_url : null;
+        const p = MockAPI.getFirstThumb(path)
+            .then(url => {
+                url = url || null;
                 favPreviewCache.set(key, url);
                 return url;
             })
@@ -1563,13 +1608,18 @@ refitSidebarWidth();   // 启动算一次（settings.js 已先行把 --thumb-w �
         activeEl = el;
         const seq = reqSeq;
         const dirPath = (row && canHaveCoverPreview(row)) ? row.dataset.dirPath : null;
+        const hoverTarget = dirPath ? row : el;   // 「全部」普通目录行按整行 hover 判定，其余仍按文字 hover 判定
 
         if (!dirPath) {
-            // 面包屑 / 非「全部」视图：仅文字截断才出纯文字提示
+            // 面包屑 / 非「全部」视图：仅文字截断才出纯文字提示；收藏行在封面图与文字间移动都算停留
+            const isFavRow = !!(row && row.classList.contains('fav-item'));
+            const isHovering = () => isFavRow
+                ? !!(row.querySelector('.fav-thumb:hover') || el.matches(':hover'))
+                : hoverTarget.matches(':hover');
             timer = setTimeout(() => {
                 timer = null;
                 if (seq !== reqSeq || activeEl !== el) return;
-                if (!el.isConnected || !el.matches(':hover')) { hideTip(); return; }
+                if (!el.isConnected || !isHovering()) { hideTip(); return; }
                 if (sidebarEl.classList.contains('collapsed') || document.querySelector('.fav-drag-ghost')) { hideTip(); return; }
                 if (!isTruncated(el)) { hideTip(); return; }
                 renderTip(el, null);
@@ -1577,13 +1627,15 @@ refitSidebarWidth();   // 启动算一次（settings.js 已先行把 --thumb-w �
             return;
         }
 
-        // 「全部」普通目录行：悬停即拉首图 URL（复用收藏封面缓存），350ms 后若有图或名字截断则一次成型出框
-        const urlPromise = getDirPreviewUrl(dirPath);
+        // 「全部」普通目录行：先等 350ms 确认停留再查首图（复用收藏封面缓存），查好后若有图或名字截断则一次成型出框
         timer = setTimeout(() => {
             timer = null;
-            urlPromise.then(thumbUrl => {
+            if (seq !== reqSeq || activeEl !== el) return;
+            if (!el.isConnected || !hoverTarget.matches(':hover')) { hideTip(); return; }
+            if (sidebarEl.classList.contains('collapsed') || document.querySelector('.fav-drag-ghost')) { hideTip(); return; }
+            getDirPreviewUrl(dirPath).then(thumbUrl => {
                 if (seq !== reqSeq || activeEl !== el) return;
-                if (!el.isConnected || !el.matches(':hover')) { hideTip(); return; }
+                if (!el.isConnected || !hoverTarget.matches(':hover')) { hideTip(); return; }
                 if (sidebarEl.classList.contains('collapsed') || document.querySelector('.fav-drag-ghost')) { hideTip(); return; }
                 if (!thumbUrl && !isTruncated(el)) { hideTip(); return; }   // 目录无图且名字完整 → 不弹
                 renderTip(el, thumbUrl || null);

@@ -549,9 +549,10 @@ renderShortcuts();
 const gapSlider = document.getElementById('gap-slider');
 const speedSlider = document.getElementById('speed-slider');
 
-function applyGap(value) {
-    document.documentElement.style.setProperty('--image-gap', `${value}px`);
-    document.getElementById('gap-value').textContent = value;
+function applyGap(level) {
+    // 滑块值与面板数字为档位 0~20（对用户隐藏换算），每档对应 3px 实际间距
+    document.documentElement.style.setProperty('--image-gap', `${Number(level) * 3}px`);
+    document.getElementById('gap-value').textContent = level;
 }
 
 function applySpeed(value) {
@@ -570,11 +571,11 @@ speedSlider.addEventListener('input', (e) => {
 });
 
 // 启动时恢复上次设置（滑块位置与实际效果同步）
-const savedGap = loadSetting('imageviewer.imageGap', 8);
+const savedGap = loadSetting('imageviewer.imageGap', 4);   // 默认 4 档（12px）
 const savedSpeed = loadSetting('imageviewer.scrollSpeed', 40);
-gapSlider.value = savedGap;
+gapSlider.value = savedGap;   // 浏览器按 min/max/step 自动钳到 0~20 整数档位
 speedSlider.value = savedSpeed;
-applyGap(savedGap);
+applyGap(gapSlider.value);    // 取钳制后的档位值，保证滑块位置、数字与实际间距一致
 applySpeed(savedSpeed);
 
 // ===== 全屏模式 =====

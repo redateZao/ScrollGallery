@@ -148,6 +148,7 @@ function endDragScroll() {
     zoomAnchor = null;   // 收手势清锚点，避免下次非缩放手势误用上次的 fx
     document.removeEventListener('mousemove', onDragScrollMove);
     document.removeEventListener('mouseup', endDragScroll);
+    window.removeEventListener('blur', endDragScroll);
 }
 
 function beginDragScroll(e, mode) {
@@ -162,6 +163,7 @@ function beginDragScroll(e, mode) {
     zoomAnchor = null;           // 每次按下先清锚点，进入拖拽且为缩放时再计算
     document.addEventListener('mousemove', onDragScrollMove);
     document.addEventListener('mouseup', endDragScroll);
+    window.addEventListener('blur', endDragScroll);   // 按住拖拽时窗口失焦：自动结束拖拽态
 }
 
 viewer.addEventListener('mousedown', (e) => {

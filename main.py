@@ -5,6 +5,7 @@ ScrollGallery 应用入口。
 
 import ctypes
 import json
+import math
 import os
 import sys
 import time
@@ -12,7 +13,7 @@ import time
 import webview
 
 from backend.paths import get_data_root
-from backend.scanner import list_directory, list_images, warmup_list_images
+from backend.scanner import list_directory, list_first_thumb, list_images, warmup_list_images
 from backend.server import start_server, get_base_url, get_thumb_base_url
 
 
@@ -166,7 +167,7 @@ def _system_scale() -> float:
     """系统 DPI 缩放比例（100%=1.0）。进程 DPI-aware 时 GetSystemMetrics 返回物理像素，
     需按此比例折算成 DIP 才能与窗口坐标同基比较。取不到按 1.0。"""
     try:
-        dpi = ctypes.windll.shcore.GetDpiForSystem()
+        dpi = ctypes.windll.user32.GetDpiForSystem()   # 该函数在 user32（原误调 shcore 恒走异常回退 1.0）
         if dpi:
             return dpi / 96.0
     except Exception:
@@ -179,23 +180,34 @@ def _window_state_path() -> str:
 
 
 def _load_window_state():
-    """读上次退出的窗口几何；无文件 / 解析失败 / 字段缺失 → None（启动回默认居中）。"""
+    """读上次退出的窗口几何；无文件 / 解析失败 / 字段类型或数值异常 → None（启动回默认居中）。"""
     try:
         with open(_window_state_path(), 'r', encoding='utf-8') as f:
             d = json.load(f)
+        keys = ('x', 'y', 'w', 'h')
+        if not isinstance(d, dict) or not all(
+            isinstance(d.get(k), (int, float)) and not isinstance(d.get(k), bool) and math.isfinite(d.get(k))
+            for k in keys
+        ):
+            return None
+        w, h = int(d['w']), int(d['h'])
+        if w < 400 or h < 300 or w > 20000 or h > 20000:
+            return None
         return {
             'x': int(d['x']), 'y': int(d['y']),
-            'w': int(d['w']), 'h': int(d['h']),
-            'maximized': bool(d['maximized']),
+            'w': w, 'h': h,
+            'maximized': d.get('maximized') is True,
         }
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
         return None
 
 
 def _save_window_state(state: dict):
+    tmp = _window_state_path() + '.tmp'
     try:
-        with open(_window_state_path(), 'w', encoding='utf-8') as f:
+        with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(state, f)
+        os.replace(tmp, _window_state_path())   # 原子替换，避免写到一半留下半截 JSON
     except OSError:
         pass
 
@@ -269,6 +281,16 @@ class Api:
         返回: { path, parent, dirs, images: [{name, thumb_url}] }
         """
         return list_directory(dir_path, get_base_url(), thumb_base_url=get_thumb_base_url())
+
+    def get_first_thumb(self, dir_path: str):
+        """
+        只取目录自然排序首图的缩略图 URL（收藏封面/悬浮封面用，避免整目录扫描回传）。
+        前端调用: await window.pywebview.api.get_first_thumb(dirPath)
+        返回: 缩略图 URL 字符串；目录无图/不可读时返回 None
+        """
+        if not dir_path:
+            return None
+        return list_first_thumb(dir_path, thumb_base_url=get_thumb_base_url())
 
     def warmup_images(self, dir_path: str):
         """
@@ -376,7 +398,7 @@ def main():
 
     def _on_window_closing(*_):
         _track_normal()   # 退出前再抓一次（正常态才生效）
-        _save_window_state({**normal_bounds, 'maximized': _is_window_maximized()})
+        _save_window_state({**normal_bounds, 'maximized': api._was_maximized if api._is_fullscreen else _is_window_maximized()})
 
     window.events.moved += _track_normal
     window.events.resized += _track_normal

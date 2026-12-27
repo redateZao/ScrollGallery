@@ -33,6 +33,8 @@ datas = [
     ('frontend/js/tags.js', 'frontend/js'),
     ('frontend/js/sidebar.js', 'frontend/js'),
     ('frontend/idle.png', 'frontend'),   # 空态提示图（未选图时显示在“单击图片开始浏览”上方；因 images/ 未被 git 跟踪，改放 frontend 根）
+    ('frontend/damage.png', 'frontend'),  # 损坏图片占位图标（侧栏缩略图占位；主视图占位卡已内嵌其 base64）
+    ('frontend/damage_card.svg', 'frontend'),  # 主视图损坏图片占位卡（黑底 + 图标 + 提示文字）
 ]
 
 a = Analysis(

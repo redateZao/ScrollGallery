@@ -12,6 +12,9 @@ function toggleSidebar() {
 toggleBtn.addEventListener('click', toggleSidebar);
 
 // ===== 图片列表加载与排版 =====
+// 损坏图片占位图：frontend/damage_card.svg（4:3 纯黑底 + 内嵌 damage.png 图标 + 提示文字，按原比例渲染不拉伸）。
+// 仍是图片条内普通 <img>，页码统计、跳页、翻页与缩放锚点全部按原索引工作。
+const BROKEN_PLACEHOLDER_SRC = 'damage_card.svg';
 const app = document.getElementById('app');
 const viewer = document.getElementById('viewer');
 const emptyHint = document.getElementById('empty-hint');
@@ -35,20 +38,36 @@ function renderImageStrip(items) {
             img = document.createElement('img');
             img.loading = 'lazy'; // 浏览器原生懒加载
             img.draggable = false; // 禁原生“拖图片”，左键拖拽按设定执行拖动或缩放（配合 CSS user-drag:none）
+            img.dataset.fallback = '';   // 运行时解码失败兜底占位标记
+            // 头正常但内容截断/解码失败：原位换成损坏占位（4:3），页码与滚动位置不塌不乱
+            img.addEventListener('error', () => {
+                if (img.dataset.broken === '1' || img.dataset.fallback === '1') return;   // 已是占位：防异常重入
+                img.dataset.fallback = '1';
+                img.src = BROKEN_PLACEHOLDER_SRC;
+                img.alt = '';
+                img.style.aspectRatio = '4 / 3';
+            });
             strip.appendChild(img);
         }
-        // 名字与 URL 都相同（必为同目录同文件）才跳过 src 赋值，避免无谓重载；
-        // 跨目录同名文件（不同漫画章节常见 001.jpg 撞名）URL 不同 → 必须换 src，
-        // 否则图片条仍指向旧目录的图（状态已是新目录、画面却留在旧目录）。
-        if (img.dataset.name !== item.name || img.dataset.url !== item.url) {
+        // 名字与 URL 都相同（必为同目录同文件）时复用节点；跨目录同名文件 URL 不同必须换 src。
+        // 运行时失败已兜底占位的同一张图保持占位（不重复重拉坏图闪裂图）；换项或后端 broken 标记变化则重设 src。
+        const brokenFlag = item.broken ? '1' : '0';
+        const sameItem = img.dataset.name === item.name && img.dataset.url === item.url;
+        if (sameItem && img.dataset.fallback === '1' && !item.broken) {
+            img.style.aspectRatio = '4 / 3';
+            return;
+        }
+        if (!sameItem || img.dataset.broken !== brokenFlag) {
             img.loading = 'lazy';  // 复位：旧节点可能被跳转标记过 eager，换内容后恢复懒加载
-            img.src = item.url;
-            img.alt = item.name;
+            img.src = item.broken ? BROKEN_PLACEHOLDER_SRC : item.url;
+            img.alt = item.broken ? '' : item.name;
             img.dataset.name = item.name;
             img.dataset.url = item.url;
+            img.dataset.broken = brokenFlag;
+            img.dataset.fallback = '';
         }
-        // 宽高比始终同步：预设后未解码时高度也正确，滚动定位与缩放锚定不漂移
-        img.style.aspectRatio = `${item.width} / ${item.height}`;
+        // 宽高比始终同步：预设后未解码时高度也正确，滚动定位与缩放锚定不漂移（损坏占位统一 4:3）
+        img.style.aspectRatio = brokenFlag === '1' ? '4 / 3' : `${item.width} / ${item.height}`;
     });
     for (let i = items.length; i < imgs.length; i++) imgs[i].remove(); // 新目录图更少：删尾部多余节点
 
@@ -105,7 +124,7 @@ async function openImagesAt(dirPath, imageName) {
 
     // 先把「要点开的那张」预加载好再换内容：跨目录 / 同目录远跳都不再闪（目标已在缓存）。
     const targetItem = items.find((x) => x.name === imageName);
-    if (targetItem) await preloadImage(targetItem.url);
+    if (targetItem && !targetItem.broken) await preloadImage(targetItem.url);   // 损坏占位为内联图，无需预加载
     if (seq !== openSeq) return;
 
     renderImageStrip(items);
@@ -201,6 +220,7 @@ function endVThumbDrag() {
     vScrollbar.classList.remove('dragging');
     document.removeEventListener('mousemove', onVThumbDrag);
     document.removeEventListener('mouseup', endVThumbDrag);
+    window.removeEventListener('blur', endVThumbDrag);
 }
 
 vThumb.addEventListener('mousedown', (e) => {
@@ -211,6 +231,7 @@ vThumb.addEventListener('mousedown', (e) => {
     vsbStartScroll = viewer.scrollTop;
     document.addEventListener('mousemove', onVThumbDrag);
     document.addEventListener('mouseup', endVThumbDrag);
+    window.addEventListener('blur', endVThumbDrag);   // 按住时窗口失焦也要收尾
 });
 
 // ===== 缩放功能 =====
@@ -218,7 +239,7 @@ const WIDTH_RATIO_DEFAULT = 3 / 7; // 默认：app 宽度的 3/7
 const WIDTH_RATIO_MIN = 1 / 7;     // 最小：app 宽度的 1/7
 const ZOOM_STEP = 1.05;             // 点按 / 鼠标点击的缩放倍率
 const ZOOM_STEP_HOLD = 1.015;       // 键盘长按连续缩放的倍率（比点按更细，避免快速冲过头）
-const ZOOM_MAX_MULT = 8;          // 放大上限：最多到 main 盒子宽的 1.5 倍（超宽部分靠横向平移查看）
+const ZOOM_MAX_MULT = 8;          // 放大上限：最多到 viewer 盒子宽的 8 倍（超宽部分靠横向平移查看）
 
 let widthRatio = WIDTH_RATIO_DEFAULT;
 let lastImageWidthPx = 0;           // 上一次生效的像素图宽：用于窗口/全屏 resize 改变 vw 图宽时按比例补偿 scrollTop
@@ -453,7 +474,9 @@ function startHoldRepeat(fn) {
             stop();
             btn.classList.remove('holding');
             document.removeEventListener('mouseup', end);
+            window.removeEventListener('blur', end);
         };
         document.addEventListener('mouseup', end);
+        window.addEventListener('blur', end);   // 按住时 Alt-Tab/失焦导致 mouseup 丢失：立即停止连发翻页
     });
 });
