@@ -70,12 +70,11 @@
     height: 18px;
 }
 
-/* ===== 标签列表区：flex 流式换行（按内容宽度排满一行、排不下自动换行），最多显示 3 行、超出内部滚动 ===== */
+/* ===== 标签列表区：flex 流式换行（按内容宽度排满一行、排不下自动换行），默认 3 行高、超出自然撑高显示全部标签 ===== */
 #tag-list-area {
     position: relative;
-    height: calc((34px + var(--font-offset)) * 3 + 20px);  /* 固定 3 行高：空态与创建 1~3 个标签时弹窗高度恒定不跳动，超 3 行内部滚动 */
-    overflow-y: auto;
-    overflow-x: hidden;
+    min-height: calc((34px + var(--font-offset)) * 3 + 20px);   /* 默认保持 3 行高度美观不跳动；超 3 行时自动撑高全部显示，不内部滚动 */
+    overflow: hidden;
 }
 #tag-list-grid {
     display: flex;

@@ -218,7 +218,7 @@ const WIDTH_RATIO_DEFAULT = 3 / 7; // 默认：app 宽度的 3/7
 const WIDTH_RATIO_MIN = 1 / 7;     // 最小：app 宽度的 1/7
 const ZOOM_STEP = 1.05;             // 点按 / 鼠标点击的缩放倍率
 const ZOOM_STEP_HOLD = 1.015;       // 键盘长按连续缩放的倍率（比点按更细，避免快速冲过头）
-const ZOOM_MAX_MULT = 2;          // 放大上限：最多到 main 盒子宽的 1.5 倍（超宽部分靠横向平移查看）
+const ZOOM_MAX_MULT = 8;          // 放大上限：最多到 main 盒子宽的 1.5 倍（超宽部分靠横向平移查看）
 
 let widthRatio = WIDTH_RATIO_DEFAULT;
 let lastImageWidthPx = 0;           // 上一次生效的像素图宽：用于窗口/全屏 resize 改变 vw 图宽时按比例补偿 scrollTop

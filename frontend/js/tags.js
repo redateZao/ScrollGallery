@@ -135,6 +135,28 @@ function toggleTagForDir(path, name) {
     saveDirTagsMap(map);
     return has;
 }
+// 批量清除指定目录的标签分配（灰星行真正离开收藏清单、或在「全部」列表取消收藏时调用；
+// 不广播 tagschanged：标签池本身未变，且调用方正处于列表重建中，避免触发额外重渲染）
+function clearDirTagsForPaths(paths) {
+    const keys = new Set((paths || []).map(dirTagsKey).filter(Boolean));
+    if (!keys.size) return;
+    const map = loadDirTagsMap();
+    let changed = false;
+    keys.forEach(k => {
+        if (Object.prototype.hasOwnProperty.call(map, k)) { delete map[k]; changed = true; }
+    });
+    if (changed) saveDirTagsMap(map);
+}
+// 只保留指定目录集合内的标签分配（启动兜底：清掉上次退出前未撤销的取消收藏所遗留的标签）
+function pruneDirTagsToPaths(paths) {
+    const keep = new Set((paths || []).map(dirTagsKey));
+    const map = loadDirTagsMap();
+    let changed = false;
+    Object.keys(map).forEach(k => {
+        if (!keep.has(k)) { delete map[k]; changed = true; }
+    });
+    if (changed) saveDirTagsMap(map);
+}
 
 // ===== 标签管理面板 DOM 引用 =====
 const tagManagerOverlay = document.getElementById('tag-manager-overlay');
@@ -216,7 +238,7 @@ function renderTagList() {
     const list = getTags();
     tagListGrid.innerHTML = '';
     tagEmptyHint.style.display = list.length ? 'none' : 'flex';
-    // 列表区高度固定为 3 行（见 06-tags.css），空态提示绝对定位垂直居中，不随标签数量改变弹窗总高
+    // 列表区默认保持 3 行高度、超 3 行自然撑高（见 06-tags.css），空态提示在 3 行区域内垂直居中
     list.forEach(tag => {
         const chip = document.createElement('div');
         chip.className = 'tag-chip';
@@ -249,16 +271,23 @@ function renderTagList() {
     });
 }
 
-// 提示行：默认淡灰计数；有具体原因（超长/重名/空名/达上限）时红字提示；超长时同步禁用「创建」按钮
+// 提示行：默认淡灰计数；有具体原因（超长/重名/达上限且有输入）时红字提示；超长或达上限时禁用「创建」按钮
 function refreshTagCreateHint(overrideMsg) {
     const count = getTags().length;
+    const full = count >= TAG_MAX_COUNT;
     tagCreateHint.classList.remove('error');
     const name = tagNameInput.value.trim();
     const tooLong = tagNameWeight(name) > TAG_NAME_MAX_WEIGHT;
-    tagCreateBtn.disabled = tooLong;
+    tagCreateBtn.disabled = tooLong || full;
     if (overrideMsg) {
         tagCreateHint.textContent = overrideMsg;
         tagCreateHint.classList.add('error');
+        return;
+    }
+    if (full) {
+        // 达上限且输入框有文字才提示不可继续创建；输入框为空时只保留淡灰计数
+        tagCreateHint.textContent = name ? `标签数量已达上限（${TAG_MAX_COUNT} 个），无法继续创建` : `已创建 ${count} / ${TAG_MAX_COUNT}`;
+        tagCreateHint.classList.toggle('error', !!name);
         return;
     }
     if (tooLong) {
@@ -271,15 +300,11 @@ function refreshTagCreateHint(overrideMsg) {
         tagCreateHint.classList.add('error');
         return;
     }
-    if (count >= TAG_MAX_COUNT) {
-        tagCreateHint.textContent = `标签数量已达上限（${TAG_MAX_COUNT} 个），无法继续创建`;
-        tagCreateHint.classList.add('error');
-        return;
-    }
     tagCreateHint.textContent = `已创建 ${count} / ${TAG_MAX_COUNT}`;
 }
 
 function attemptCreateTag() {
+    if (tagCreateBtn.disabled) return;   // 与按钮禁用状态一致（如回车提交时同样拦截）
     const result = createTag(tagNameInput.value, tagDraftColor);
     if (!result.ok) {
         refreshTagCreateHint(result.reason);

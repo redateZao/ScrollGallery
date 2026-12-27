@@ -146,11 +146,17 @@
     border-radius: 8px;
     cursor: pointer;
     user-select: none;
+    /*margin-bottom: 8px;*/
     font-size: calc(14px + var(--font-offset));
     /* 收藏星单一尺寸源：改这三行，灰/黄星与右侧槽位自动同步，不再手算 */
     --star-size: calc(24px + var(--font-offset));   /* 星本体边长 */
     --star-pad-x: 8px;                              /* 星左右内边距合计（padding:2px 4px）*/
     --star-right: 8px;                              /* 星外盒距行右缘（8px 与行右 padding 对齐，星形本体再内缩 4px 右 padding = 距右缘 12px）；灰星、黄星、文字槽位与悬浮遮挡块共用此变量同步右移 */
+}
+
+/* 仅「返回收藏列表」按钮（普通目录行与「返回上一级目录」均不受影响）；固定头部时移入插槽后同样生效 */
+.dir-item.back-to-fav {
+    margin-bottom: 8px;
 }
 
 .dir-item:hover {
@@ -246,8 +252,10 @@
     --fav-line-h: calc((14px + var(--font-offset)) * 1.2857);
     /* 第 5 行标签行专用行高：足以容纳与目录同字号的标签 chip */
     --fav-tag-h: calc(26px + var(--font-offset));
-    /* 统一行内容总高 = 4 行文字高 + 第 5 行标签行高：有无标签行高恒定、切标签不跳动，预览图同高 */
-    --fav-item-body-h: calc(var(--fav-line-h) * 4 + var(--fav-tag-h));
+    /* 标签胶囊与上方文字区之间的额外间隙（只加间距，不改变胶囊自身尺寸；想调间隙只改这一个值） */
+    --fav-tag-gap: 4px;
+    /* 统一行内容总高 = 4 行文字高 + 标签间隙 + 第 5 行标签行高：预览图同高、随动调整 */
+    --fav-item-body-h: calc(var(--fav-line-h) * 4 + var(--fav-tag-gap) + var(--fav-tag-h));
 }
 
 /* 预览图：宽:高 = 2.5:3（竖版），高 = 统一行内容总高（4 行文字高 + 标签行高），所有行固定等高 */
@@ -320,9 +328,9 @@
     display: flex;
 }
 .fav-item-tag-chip {
-    flex: 0 1 auto;
+    flex: 0 0 auto;                                   /* 不交给 flex 按比例压缩：统一上限由 JS 水位线算法写入 --tag-chip-max-w */
     min-width: 0;
-    max-width: 100%;
+    max-width: var(--tag-chip-max-w, 100%);
     height: calc(var(--fav-tag-h) - 2px);
     padding: 0 8px;
     border-radius: 5px;
@@ -424,6 +432,7 @@
 /* ===== 收藏清单顶部「标签筛选」行按钮（复用 .dir-item 行尺寸/内边距/hover，位置与返回按钮行一致） ===== */
 .dir-item.fav-filter-row {
     align-items: center;          /* 漏斗图标与标签 chip 垂直居中对齐 */
+    margin-bottom: 8px;           /* 与下方列表/滚动区保持 8px 间隙（仅筛选行，未固定/固定头部均生效） */
 }
 .dir-item.fav-filter-row.open {
     background: rgba(255, 255, 255, 0.10); /* 面板展开期间行保持高亮激活态 */
@@ -431,8 +440,9 @@
 .dir-item.fav-filter-row > svg {
     color: #c8c8c8;               /* 漏斗图标用中性浅灰，不随 .dir-item svg 的文件夹黄 */
 }
-/* 漏斗右侧已选标签组：横排不换行，超宽时压缩截断，绝不撑高行 */
+/* 漏斗右侧已选标签组：占满图标右侧剩余宽度、横排不换行，空间不够时按水位线优先截最长 chip */
 .fav-filter-row-chips {
+    flex: 1 1 auto;             /* 宽度只由所在行剩余空间决定，不受 chip 截断后宽度影响，避免重算漂移 */
     display: flex;
     align-items: center;
     flex-wrap: nowrap;
@@ -441,7 +451,7 @@
     overflow: hidden;
 }
 .fav-filter-row-chip {
-    flex: 0 1 auto;
+    flex: 0 0 auto;                                   /* 不交给 flex 按比例压缩：统一上限由 JS 水位线算法写入 --tag-chip-max-w */
     display: inline-block;
     background: var(--tag-bg, #7F7F7F);
     color: var(--tag-fg, #ffffff);
@@ -450,14 +460,15 @@
     padding: 2px 10px;
     border-radius: 5px;
     min-width: 0;
-    max-width: 100%;
+    max-width: var(--tag-chip-max-w, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-/* 筛选面板：宽度收窄（覆盖共享的 196+ 宽），标签横竖排列、一行最多 3 个 */
+/* 筛选面板：3 列网格整体加宽，让每格标签能容纳更多文字；max-width 兜底防窄窗口溢出 */
 #fav-filter-panel {
-    width: calc(342px + var(--font-offset) * 7.5); /* 在原收窄宽度基础上加宽一半（×1.5） */
+    width: calc(430px + var(--font-offset) * 9);
+    max-width: calc(100vw - 16px);
 }
 .fav-filter-grid {
     display: grid;
@@ -606,6 +617,26 @@
     height: 100%;
     display: block;
 }
+/* 筛选面板右侧计数圆：比标签底色更暗（--tag-count-bg 由 JS 预混黑），纯白数字，最多 99+。
+   仅在「未选中且有目录使用(.has-count:not(.selected))」时显示；一旦选中自动隐藏，原位置显示上方对勾 */
+.fav-tag-count {
+    display: none;
+    flex-shrink: 0;
+    width: calc(20px + var(--font-offset));
+    height: calc(20px + var(--font-offset));
+    border-radius: 50%;
+    background: var(--tag-count-bg, rgba(0, 0, 0, 0.45));
+    color: #ffffff;
+    font-size: calc(9px + var(--font-offset) * 0.5);
+    font-variant-numeric: tabular-nums;   /* 等宽数字，位数变化不抖动 */
+    line-height: 1;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+}
+.fav-tag-pick.has-count:not(.selected) .fav-tag-count {
+    display: inline-flex;
+}
 /* 选中态：背景色与文字色分别用 JS 预算好的混黑值变暗（不用 filter/color-mix，对勾始终纯白、无 lint 报错） */
 .fav-tag-pick.selected,
 .fav-tag-pick.selected:hover {
@@ -720,7 +751,7 @@
     gap: var(--thumb-gap);
     justify-content: flex-start;
     align-content: flex-start;
-    margin-top: 10px;
+    /*margin-top: 10px;*/
 }
 
 .thumb-item {
@@ -768,4 +799,49 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* ===== 目录名 / 面包屑悬浮提示：单例挂 body + fixed（脱离侧栏 overflow 裁剪），位置与显隐由 sidebar.js 控制 ===== */
+#sg-dir-tooltip {
+    position: fixed;
+    z-index: 1200;                  /* 高于拖动幽灵行(1000)与所有面板 */
+    display: none;
+    align-items: center;
+    gap: 8px;
+    max-width: 420px;               /* JS 按侧栏左侧可用空间动态收紧 */
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: #2b2b2e;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    color: #e8e8e8;
+    font-size: calc(14px + var(--font-offset));   /* 与目录名字号一致：默认「大」档 = 17px，随字号档同步缩放 */
+    line-height: 1.45;
+    user-select: none;
+    pointer-events: none;           /* 纯展示浮层，绝不拦截或改变鼠标事件 */
+}
+#sg-dir-tooltip .sg-tip-thumb {
+    /* 迷你首图：高 = 3 行提示文字高，宽:高 = 2.5:3（与收藏行封面同比例缩小版） */
+    height: calc((14px + var(--font-offset)) * 1.45 * 3);
+    width: calc((14px + var(--font-offset)) * 1.45 * 3 * 2.5 / 3);
+    flex-shrink: 0;
+    border-radius: 4px;
+    overflow: hidden;
+    background: rgb(40, 40, 42);
+    display: none;
+}
+#sg-dir-tooltip.has-thumb .sg-tip-thumb {
+    display: block;
+}
+#sg-dir-tooltip .sg-tip-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+#sg-dir-tooltip .sg-tip-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    word-break: break-all;          /* 长目录名/无空格路径按任意字符折行完整显示 */
+    white-space: normal;
 }

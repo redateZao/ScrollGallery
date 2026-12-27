@@ -59,6 +59,7 @@
 #sidebar.header-pinned #sidebar-header-row {
     display: block;
     list-style: none;
+    /*margin-bottom: 8px;               !* 返回/筛选行与下方滚动内容滚动口之间的固定间隙（仅固定态生效；:empty 隐藏时此间距也不生效） *!*/
 }
 #sidebar.header-pinned #sidebar-header-row:empty {
     display: none;
