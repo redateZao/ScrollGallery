@@ -850,7 +850,7 @@ function renderFavTagPanelList(rowEl) {
         label.textContent = t.name;
         item.appendChild(label);
 
-        // 右侧白色对勾：仅选中态可见（未选中保留占位不跳动），父级不用 filter，对勾保持原生纯白
+        // 右侧白色对勾：仅选中态可见，绝对定位在标签内部右侧（不占流式宽度，选中不撑宽标签、文字省略号让位）
         const check = document.createElement('span');
         check.className = 'fav-tag-check';
         check.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;

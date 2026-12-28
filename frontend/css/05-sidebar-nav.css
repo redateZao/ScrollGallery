@@ -601,14 +601,27 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-/* 三点迷你面板专属：标签宽度随文字长短自适应（不强制撑满整行），超过面板宽度时省略号截断 */
+/* 吊牌迷你面板专属：标签宽度随文字长短自适应（不强制撑满整行），超过面板宽度时省略号截断 */
 #fav-tag-panel .fav-tag-pick {
+    position: relative;         /* 供内部绝对定位对勾锚定 */
     width: auto;
+    min-width: calc(68px + var(--font-offset)); /* 短标签也留出能容纳 1~2 个字 + 对勾的最小宽度（选中/未选中一致，不跳动） */
     max-width: 100%;
     align-self: flex-start;
 }
 #fav-tag-panel .fav-tag-pick-name {
     flex: 0 1 auto;
+}
+/* 选中时文字框仅让出内部对勾所需宽度，胶囊外宽不变（对勾绝对定位不占流式宽度，flex-basis 百分比在固有宽度计算时按内容处理）；
+   文字放不下时由 text-overflow: ellipsis 截断，标签选中/取消不会撑宽自身或挤动同行其它标签 */
+#fav-tag-panel .fav-tag-pick.selected .fav-tag-pick-name {
+    flex-basis: calc(100% - 13px - var(--font-offset) * 0.5);
+}
+#fav-tag-panel .fav-tag-check {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
 }
 /* 右侧对勾：默认隐藏且不占宽度（消除文字右侧多余空块），选中时才显示 */
 .fav-tag-check {
