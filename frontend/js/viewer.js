@@ -362,7 +362,7 @@ new ResizeObserver(() => {
         setWidthRatio(max);   // 内部已按锚点恢复并更新 lastImageWidthPx，下方不会再重复补偿
     }
     // 图宽按 vw 设定：窗口拖拽/进出全屏改变 innerWidth 时，每张图高度与图宽同比例缩放，
-    // scrollTop 若保持旧像素值就会偏移画面。按比例补偿 scrollTop（扣除固定 gap 顶部内边距），
+    // scrollTop 若保持旧像素值就会偏移画面。按比例补偿 scrollTop（动态扣除图片条顶部内边距，当前为 0），
     // 各步中间尺寸的比例乘法可连乘叠加，多次 resize 后仍精确对应总缩放比、无累积漂移。
     const curW = imageWidthPx();
     if (lastImageWidthPx > 0 && Math.abs(curW - lastImageWidthPx) > 0.5) {
