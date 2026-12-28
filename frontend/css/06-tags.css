@@ -224,7 +224,7 @@
     cursor: not-allowed;
 }
 
-/* 提示行：平时显示 已创建 n / 12（淡灰），校验失败显示红字；保留固定最小高度避免提示出现/消失时抖动 */
+/* 提示行：平时显示 已创建 n / 24（淡灰），校验失败显示红字；保留固定最小高度避免提示出现/消失时抖动 */
 #tag-create-hint {
     margin-top: 8px;
     min-height: calc(18px + var(--font-offset));
@@ -267,6 +267,24 @@
 }
 .tag-swatch.selected {
     box-shadow: 0 0 0 2px #ffffff;
+}
+
+/* ===== 三处标签池拖动排序共用反馈：虚线槽在原位置参与流式让位，本体挂 body 跟手（不继承内联 hover/选中位移过渡） ===== */
+.tag-drag-floating {
+    position: fixed !important;
+    margin: 0 !important;
+    z-index: 1300;
+    pointer-events: none;
+    opacity: 0.94;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+    transition: none !important;
+}
+.tag-drag-slot {
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    border: 1px dashed rgba(255, 255, 255, 0.35);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
 }
 
 /* ===== 删除标签二次确认弹窗（有目录正在使用时弹出；层级高于标签管理面板与色板） ===== */

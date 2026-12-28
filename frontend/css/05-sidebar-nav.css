@@ -551,11 +551,17 @@
 }
 .fav-tag-list {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-content: flex-start;
     gap: 6px;
     max-height: calc(232px + var(--font-offset) * 8); /* 标签多时可内部滚动，底部管理按钮始终固定可见 */
     overflow-y: auto;
     padding-right: 8px;             /* 标签右缘与内侧滚动条之间留出间距，不紧贴滚动条 */
+}
+/* 吊牌迷你标签面板加宽到 280px（默认字号偏移 0 时），配合标签横排自适应换行减少右侧空白 */
+#fav-tag-panel {
+    width: calc(280px + var(--font-offset) * 8);
 }
 .fav-tag-empty {
     padding: 8px 4px;

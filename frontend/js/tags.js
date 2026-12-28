@@ -1,8 +1,8 @@
-// tags.js —— 标签系统：数据模型（CRUD / 上限 12 / 同名判重 / localStorage 持久化）与标签管理居中面板
+// tags.js —— 标签系统：数据模型（CRUD / 上限 24 / 同名判重 / localStorage 持久化）与标签管理居中面板
 // 依赖：storage.js 的 loadJSON / saveJSON（本文件在 sidebar.js 之前装载，供「创建或管理标签」按钮调用）。
 
 const TAG_STORAGE_KEY = 'imageviewer.tags';
-const TAG_MAX_COUNT = 12;   // 标签池数量上限（最多 12 个标签）
+const TAG_MAX_COUNT = 24;   // 标签池数量上限（最多 24 个标签）
 
 const TAG_DEFAULT_COLOR = '#7F7F7F';   // 默认标签颜色（灰）
 const TAG_NAME_MAX_WEIGHT = 20;         // 标签名长度上限：英文/数字/半角符号计 1，汉字等非 ASCII 字符计 2
@@ -177,6 +177,160 @@ function pruneDirTagsToPaths(paths) {
     if (changed) saveDirTagsMap(map);
 }
 
+// ===== 标签池拖动排序（标签管理 / 吊牌选择 / 筛选面板共用一份 getTags() 顺序） =====
+// 按名字数组顺序持久化标签池。标签名与颜色未变、目录已贴标签按目录自身点选顺序存储，故不广播 tagschanged
+// 重建正在交互的面板 DOM；三处面板下次打开（或当前拖动落位后的 DOM 顺序）自然就是新顺序。
+function reorderTagsByNames(orderedNames) {
+    const cur = getTags();
+    const pos = new Map((orderedNames || []).map((n, i) => [String(n).toLowerCase(), i]));
+    const next = cur.slice().sort((a, b) => {
+        const ia = pos.has(a.name.toLowerCase()) ? pos.get(a.name.toLowerCase()) : cur.length;
+        const ib = pos.has(b.name.toLowerCase()) ? pos.get(b.name.toLowerCase()) : cur.length;
+        return ia - ib;
+    });
+    saveTags(next);
+    return next;
+}
+
+// 容器事件委托拖动排序（绑定一次，内部 innerHTML 重绘不影响）：
+// - 移动 <5px 松开 = 普通单击（不 preventDefault，照常触发原按钮 click 勾选/删除）；>=5px 进入拖动并吞掉松手 click。
+// - 拖动时原位置留同尺寸虚线槽参与 flex/grid 流式让位，元素本体挂 body 用 fixed 跟手（避开祖先 transform 导致 fixed 相对化）。
+// - 松手在容器可视范围附近 = 保存新顺序；拖到容器外松手或窗口失焦 = 还原原位不保存。itemSelector 排除的元素（如「所有」）永不参与排序。
+function attachTagDragSort(container, itemSelector, nameGetter, opts = {}) {
+    if (!container || container.dataset.tagDragBound === '1') return;
+    container.dataset.tagDragBound = '1';
+    const THRESHOLD = 5, EDGE_PX = 48, MAX_SPEED = 600;
+    let st = null;
+
+    function cleanupListeners() {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        window.removeEventListener('blur', onCancel);
+    }
+    function suppressNextClick() {
+        let done = false;
+        const finish = () => { if (done) return; done = true; document.removeEventListener('click', onClickCapture, true); clearTimeout(timer); };
+        const onClickCapture = (e) => { e.preventDefault(); e.stopPropagation(); finish(); };
+        const timer = setTimeout(finish, 350);
+        document.addEventListener('click', onClickCapture, true);
+    }
+    function placeSlot(x, y) {
+        const sibs = Array.from(container.children).filter(el => el !== st.slot && el.matches(itemSelector));
+        let beforeEl = null;
+        for (const sib of sibs) {
+            const r = sib.getBoundingClientRect();
+            if (y < r.top) { beforeEl = sib; break; }
+            if (y <= r.bottom && x < r.left + r.width / 2) { beforeEl = sib; break; }
+        }
+        if (st.slot.nextSibling !== beforeEl) container.insertBefore(st.slot, beforeEl);
+    }
+    function positionFloating() {
+        st.item.style.left = Math.round(st.lastX - st.offsetX) + 'px';
+        st.item.style.top = Math.round(st.lastY - st.offsetY) + 'px';
+    }
+    function restoreItem(toOriginal) {
+        const it = st.item;
+        it.classList.remove('tag-drag-floating');
+        it.style.cssText = st.cssText;
+        if (toOriginal) {
+            // 取消拖动：放回 mousedown 时记录的原始后一个兄弟之前（或末尾），与存档顺序严格保持一致
+            const ref = st.nextNode && st.nextNode.parentNode === container ? st.nextNode : null;
+            container.insertBefore(it, ref);
+        } else if (st.slot && st.slot.parentNode === container) {
+            container.insertBefore(it, st.slot);
+        }
+        if (st.slot && st.slot.parentNode) st.slot.remove();
+    }
+    function finishDrag(commit) {
+        const wasActive = st && st.active;
+        if (st) cancelAnimationFrame(st.rafId);
+        cleanupListeners();
+        if (wasActive) {
+            suppressNextClick();
+            restoreItem(!commit);
+            document.body.style.userSelect = '';
+            if (commit) {
+                const names = Array.from(container.querySelectorAll(itemSelector)).map(nameGetter);
+                reorderTagsByNames(names);
+                if (opts.onAfterReorder) opts.onAfterReorder();
+            }
+        }
+        st = null;
+    }
+    function onMove(e) {
+        if (!st) return;
+        st.lastX = e.clientX; st.lastY = e.clientY;
+        if (!st.active) {
+            if (Math.hypot(e.clientX - st.startX, e.clientY - st.startY) < THRESHOLD) return;
+            st.active = true;
+            st.slot = document.createElement('div');
+            st.slot.className = 'tag-drag-slot';
+            st.slot.style.width = st.w + 'px';
+            st.slot.style.height = st.h + 'px';
+            container.insertBefore(st.slot, st.item);
+            st.item.classList.add('tag-drag-floating');
+            st.item.style.width = st.w + 'px';
+            st.item.style.height = st.h + 'px';
+            document.body.appendChild(st.item);
+            document.body.style.userSelect = 'none';
+            positionFloating();
+            st.rafId = requestAnimationFrame(tick);
+        } else {
+            positionFloating();
+            placeSlot(st.lastX, st.lastY);
+        }
+    }
+    function tick(ts) {
+        if (!st || !st.active) return;
+        const dt = st.lastTs ? Math.min(0.05, (ts - st.lastTs) / 1000) : 0.016;
+        st.lastTs = ts;
+        const sc = st.scrollEl;
+        if (sc) {
+            const r = sc.getBoundingClientRect();
+            let speed = 0;
+            const topD = st.lastY - r.top, botD = r.bottom - st.lastY;
+            if (topD >= -20 && topD < EDGE_PX) speed = -MAX_SPEED * (1 - Math.max(0, topD) / EDGE_PX);
+            else if (botD >= -20 && botD < EDGE_PX) speed = MAX_SPEED * (1 - Math.max(0, botD) / EDGE_PX);
+            if (speed) sc.scrollTop = Math.max(0, sc.scrollTop + speed * dt);
+        }
+        placeSlot(st.lastX, st.lastY);   // 每帧按当前鼠标位置与滚动后的最新槽位对齐（滚轮滚动也自动跟随）
+        st.rafId = requestAnimationFrame(tick);
+    }
+    function onUp(e) {
+        if (!st) return;
+        if (st.active) {
+            // 严格落在容器可视矩形内才提交：避免落在面板外沿时触发侧栏「点面板外关面板」的捕获监听
+            const cr = container.getBoundingClientRect();
+            const inside = e.clientX >= cr.left && e.clientX <= cr.right && e.clientY >= cr.top && e.clientY <= cr.bottom;
+            finishDrag(inside);
+        } else {
+            cleanupListeners();
+            st = null;
+        }
+    }
+    function onCancel() { if (st) finishDrag(false); }
+
+    container.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || st) return;
+        if (opts.excludeSelector && e.target.closest(opts.excludeSelector)) return;
+        const item = e.target.closest(itemSelector);
+        if (!item || !container.contains(item)) return;
+        const rect = item.getBoundingClientRect();
+        st = {
+            item, active: false,
+            startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY,
+            offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top,
+            w: rect.width, h: rect.height,
+            slot: null, cssText: item.style.cssText,
+            scrollEl: opts.scrollEl || null, rafId: null, lastTs: 0,
+            nextNode: item.nextSibling,
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+        window.addEventListener('blur', onCancel);
+    });
+}
+
 // ===== 标签管理面板 DOM 引用 =====
 const tagManagerOverlay = document.getElementById('tag-manager-overlay');
 const tagListArea = document.getElementById('tag-list-area');
@@ -288,6 +442,11 @@ function renderTagList() {
         tagListGrid.appendChild(chip);
     });
 }
+// 管理页标签列表：支持拖动重排标签池（叉号按钮不触发拖动，拖动超过阈值不会误删/误触其它按钮）
+attachTagDragSort(tagListGrid, '.tag-chip', el => el.querySelector('.tag-chip-name').textContent, {
+    excludeSelector: '.tag-chip-del',
+    scrollEl: document.getElementById('tag-manager-panel'),
+});
 
 // 提示行：默认淡灰计数；有具体原因（超长/重名/达上限且有输入）时红字提示；超长或达上限时禁用「创建」按钮
 function refreshTagCreateHint(overrideMsg) {

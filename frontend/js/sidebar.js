@@ -793,6 +793,19 @@ favTagPanel.innerHTML = `<div class="fav-tag-list"></div>` +
 document.getElementById('app').appendChild(favTagPanel);
 const favTagListEl = favTagPanel.querySelector('.fav-tag-list');
 
+// 两处迷你面板共用标签池拖动排序（事件委托一次绑定即可；拖动只改标签池顺序，不动目录已贴标签的点选顺序与当前勾选集合）
+const syncFunnelChipsAfterTagReorder = () => {
+    syncFilterRowChips(null, favFilterPanel.classList.contains('open') ? filterPicked : activeFilterPicked);
+};
+attachTagDragSort(favTagListEl, '.fav-tag-pick', el => el.querySelector('.fav-tag-pick-name').textContent, {
+    scrollEl: favTagListEl,
+    onAfterReorder: syncFunnelChipsAfterTagReorder,
+});
+attachTagDragSort(favFilterListEl, '.fav-tag-pick:not(.fav-filter-all-item)', el => el.querySelector('.fav-tag-pick-name').textContent, {
+    scrollEl: favFilterListEl,
+    onAfterReorder: syncFunnelChipsAfterTagReorder,
+});
+
 // 两个 hex 颜色按 ratio 比例混合 target 色（纯 JS 预计算，避免 CSS color-mix 触发 IDE 样式检查报错）
 function mixHexWith(hex, targetHex, ratio) {
     const parse = h => {
