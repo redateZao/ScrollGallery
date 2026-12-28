@@ -21,11 +21,11 @@ const TAG_PRESET_COLORS = [
     '#00A2E8', '#3F48CC', '#A349A4', '#FFFFFF', TAG_DEFAULT_COLOR,
 ];
 
-// 标签文字色：纯白底用深灰字体；其余颜色（含金/灰/橙/绿）统一用白色字体（兜底亮度规则仍保留）
+// 标签文字色：纯白底用深灰字体；其余颜色（含金/灰/粉/橙/绿）统一用白色字体（兜底亮度规则仍保留）
 function tagTextColor(hex) {
     const h = String(hex || '').replace('#', '').toLowerCase();
     if (h === 'ffffff') return '#333333';
-    if (h === 'f7c500' || h === '7f7f7f' || h === 'ff7f27' || h === '22b14c') return '#f5f5f5';
+    if (h === 'f7c500' || h === '7f7f7f' || h === 'ff7f27' || h === '22b14c' || h === 'ef88be') return '#f5f5f5';
     if (h.length !== 6) return '#f5f5f5';
     const channel = (i) => {
         const v = parseInt(h.slice(i, i + 2), 16) / 255;
