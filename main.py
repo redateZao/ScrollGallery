@@ -4,6 +4,7 @@ ScrollGallery 应用入口。
 """
 
 import ctypes
+from ctypes import wintypes
 import json
 import math
 import os
@@ -24,9 +25,39 @@ def _get_screen_size() -> tuple[int, int]:
     return int(user32.GetSystemMetrics(0) / scale), int(user32.GetSystemMetrics(1) / scale)
 
 
-def _find_hwnd(title: str = 'ScrollGallery'):
-    """通过窗口标题获取 HWND。"""
-    return ctypes.windll.user32.FindWindowW(None, title)
+_APP_WINDOW = None   # 在 Api.set_window 中赋值，供 Win32 调用定位本应用窗口句柄
+
+
+def _find_hwnd():
+    """本应用主窗口 HWND：优先取 pywebview 原生窗口句柄，未就绪时仅在本进程内按标题兜底。
+    不能全局按标题 FindWindowW：Win11 资源管理器标签代理窗口（TabProxyWindow）标题也可能是「ScrollGallery」。"""
+    user32 = ctypes.windll.user32
+    native = getattr(_APP_WINDOW, 'native', None) if _APP_WINDOW is not None else None
+    if native is not None:
+        try:
+            h = int(native.Handle.ToInt64())
+            if h and user32.IsWindow(wintypes.HWND(h)):
+                return h
+        except Exception:
+            pass
+
+    found = []
+    pid = os.getpid()
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def _cb(hwnd, _lparam):
+        wpid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+        if wpid.value == pid and user32.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, buf, 256)
+            if buf.value == 'ScrollGallery':
+                found.append(int(hwnd))
+                return False
+        return True
+
+    user32.EnumWindows(_cb, 0)
+    return found[0] if found else 0
 
 
 # ===== 标题栏深色（不随 Windows 系统主题变浅）=====
@@ -264,7 +295,9 @@ class Api:
 
     def set_window(self, window):
         """由 main() 在创建窗口后调用，保存窗口引用。"""
+        global _APP_WINDOW
         self._window = window
+        _APP_WINDOW = window
 
     def list_images(self, dir_path: str) -> list:
         """

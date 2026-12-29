@@ -177,25 +177,46 @@ function pruneDirTagsToPaths(paths) {
     if (changed) saveDirTagsMap(map);
 }
 
-// ===== 标签池拖动排序（标签管理 / 吊牌选择 / 筛选面板共用一份 getTags() 顺序） =====
-// 按名字数组顺序持久化标签池。标签名与颜色未变、目录已贴标签按目录自身点选顺序存储，故不广播 tagschanged
-// 重建正在交互的面板 DOM；三处面板下次打开（或当前拖动落位后的 DOM 顺序）自然就是新顺序。
-function reorderTagsByNames(orderedNames) {
+// ===== 标签排序（方案 C：未手动拖过的面板读 getTags() 共享顺序；拖过的面板独立保存，不回写共享顺序） =====
+// 标签池本身（名字/颜色/新建/删除）仍只有一份；已删除标签名读取时自动忽略，新标签未排进已存顺序时稳定追加在末尾。
+const TAG_PANEL_ORDERS_KEY = 'imageviewer.tagOrdersByPanel';
+const TAG_ORDER_PANEL_KEYS = ['manage', 'filter', 'pick'];
+let _tagPanelOrdersCache = null;
+
+function getTagPanelOrders() {
+    if (_tagPanelOrdersCache) return _tagPanelOrdersCache;
+    const raw = loadJSON(TAG_PANEL_ORDERS_KEY, null);
+    _tagPanelOrdersCache = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    return _tagPanelOrdersCache;
+}
+function getOrderedTagsForPanel(panelKey) {
     const cur = getTags();
-    const pos = new Map((orderedNames || []).map((n, i) => [String(n).toLowerCase(), i]));
-    const next = cur.slice().sort((a, b) => {
-        const ia = pos.has(a.name.toLowerCase()) ? pos.get(a.name.toLowerCase()) : cur.length;
-        const ib = pos.has(b.name.toLowerCase()) ? pos.get(b.name.toLowerCase()) : cur.length;
+    const saved = getTagPanelOrders()[panelKey];
+    if (!Array.isArray(saved)) return cur.slice();
+    const endIdx = saved.length;   // 未列入的名字排在所有已存项之后，且彼此保持 getTags() 中的相对顺序
+    const pos = new Map(saved.map((n, i) => [String(n).toLowerCase(), i]));
+    return cur.slice().sort((a, b) => {
+        const ia = pos.has(a.name.toLowerCase()) ? pos.get(a.name.toLowerCase()) : endIdx;
+        const ib = pos.has(b.name.toLowerCase()) ? pos.get(b.name.toLowerCase()) : endIdx;
         return ia - ib;
     });
-    saveTags(next);
-    return next;
+}
+function savePanelTagOrder(panelKey, orderedNames) {
+    if (!TAG_ORDER_PANEL_KEYS.includes(panelKey)) return;
+    const cur = getTagPanelOrders();
+    const next = {};
+    TAG_ORDER_PANEL_KEYS.forEach(k => { if (Array.isArray(cur[k])) next[k] = cur[k]; });
+    next[panelKey] = (orderedNames || []).map(n => String(n));
+    saveJSON(TAG_PANEL_ORDERS_KEY, next);
+    _tagPanelOrdersCache = next;
 }
 
 // 容器事件委托拖动排序（绑定一次，内部 innerHTML 重绘不影响）：
-// - 移动 <5px 松开 = 普通单击（不 preventDefault，照常触发原按钮 click 勾选/删除）；>=5px 进入拖动并吞掉松手 click。
-// - 拖动时原位置留同尺寸虚线槽参与 flex/grid 流式让位，元素本体挂 body 用 fixed 跟手（避开祖先 transform 导致 fixed 相对化）。
-// - 松手在容器可视范围附近 = 保存新顺序；拖到容器外松手或窗口失焦 = 还原原位不保存。itemSelector 排除的元素（如「所有」）永不参与排序。
+// - 移动 <5px 松开 = 普通单击（照常触发原按钮 click 勾选/删除）；>=5px 进入拖动（本体移位后浏览器松手本就不派发 click）。
+// - 拖动时原位置留同尺寸虚线槽参与 flex/grid 流式让位，元素本体挂 body 用 fixed 跟手（避开祖先 transform 导致 fixed 相对化）；
+//   opts.floatingClass 用于补偿挂 body 后失效的祖先限定样式。
+// - 松手一律按当前可见占位槽的位置落位保存（即使指针已移出面板外，占位槽仍在面板中可见，所见即所得）；
+//   仅窗口失焦（onCancel）中断时还原原位不保存。itemSelector 排除的元素（如「所有」）永不参与排序。
 function attachTagDragSort(container, itemSelector, nameGetter, opts = {}) {
     if (!container || container.dataset.tagDragBound === '1') return;
     container.dataset.tagDragBound = '1';
@@ -206,13 +227,6 @@ function attachTagDragSort(container, itemSelector, nameGetter, opts = {}) {
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
         window.removeEventListener('blur', onCancel);
-    }
-    function suppressNextClick() {
-        let done = false;
-        const finish = () => { if (done) return; done = true; document.removeEventListener('click', onClickCapture, true); clearTimeout(timer); };
-        const onClickCapture = (e) => { e.preventDefault(); e.stopPropagation(); finish(); };
-        const timer = setTimeout(finish, 350);
-        document.addEventListener('click', onClickCapture, true);
     }
     function placeSlot(x, y) {
         const sibs = Array.from(container.children).filter(el => el !== st.slot && el.matches(itemSelector));
@@ -231,6 +245,7 @@ function attachTagDragSort(container, itemSelector, nameGetter, opts = {}) {
     function restoreItem(toOriginal) {
         const it = st.item;
         it.classList.remove('tag-drag-floating');
+        if (opts.floatingClass) it.classList.remove(opts.floatingClass);
         it.style.cssText = st.cssText;
         if (toOriginal) {
             // 取消拖动：放回 mousedown 时记录的原始后一个兄弟之前（或末尾），与存档顺序严格保持一致
@@ -246,12 +261,11 @@ function attachTagDragSort(container, itemSelector, nameGetter, opts = {}) {
         if (st) cancelAnimationFrame(st.rafId);
         cleanupListeners();
         if (wasActive) {
-            suppressNextClick();
             restoreItem(!commit);
             document.body.style.userSelect = '';
             if (commit) {
                 const names = Array.from(container.querySelectorAll(itemSelector)).map(nameGetter);
-                reorderTagsByNames(names);
+                if (opts.onCommitOrder) opts.onCommitOrder(names);
                 if (opts.onAfterReorder) opts.onAfterReorder();
             }
         }
@@ -269,6 +283,7 @@ function attachTagDragSort(container, itemSelector, nameGetter, opts = {}) {
             st.slot.style.height = st.h + 'px';
             container.insertBefore(st.slot, st.item);
             st.item.classList.add('tag-drag-floating');
+            if (opts.floatingClass) st.item.classList.add(opts.floatingClass);
             st.item.style.width = st.w + 'px';
             st.item.style.height = st.h + 'px';
             document.body.appendChild(st.item);
@@ -296,14 +311,11 @@ function attachTagDragSort(container, itemSelector, nameGetter, opts = {}) {
         placeSlot(st.lastX, st.lastY);   // 每帧按当前鼠标位置与滚动后的最新槽位对齐（滚轮滚动也自动跟随）
         st.rafId = requestAnimationFrame(tick);
     }
-    function onUp(e) {
+    function onUp() {
         if (!st) return;
-        if (st.active) {
-            // 严格落在容器可视矩形内才提交：避免落在面板外沿时触发侧栏「点面板外关面板」的捕获监听
-            const cr = container.getBoundingClientRect();
-            const inside = e.clientX >= cr.left && e.clientX <= cr.right && e.clientY >= cr.top && e.clientY <= cr.bottom;
-            finishDrag(inside);
-        } else {
+        // 已进入拖动：无论松手在面板内还是面板外，都落到当前占位槽所在的位置
+        if (st.active) finishDrag(true);
+        else {
             cleanupListeners();
             st = null;
         }
@@ -407,7 +419,7 @@ window.addEventListener('mousedown', (e) => {
 const TAG_CHIP_DEL_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg>`;
 
 function renderTagList() {
-    const list = getTags();
+    const list = getOrderedTagsForPanel('manage');
     tagListGrid.innerHTML = '';
     tagEmptyHint.style.display = list.length ? 'none' : 'flex';
     // 列表区默认保持 3 行高度、超 3 行自然撑高（见 06-tags.css），空态提示在 3 行区域内垂直居中
@@ -446,6 +458,7 @@ function renderTagList() {
 attachTagDragSort(tagListGrid, '.tag-chip', el => el.querySelector('.tag-chip-name').textContent, {
     excludeSelector: '.tag-chip-del',
     scrollEl: document.getElementById('tag-manager-panel'),
+    onCommitOrder: names => savePanelTagOrder('manage', names),
 });
 
 // 提示行：默认淡灰计数；有具体原因（超长/重名/达上限且有输入）时红字提示；超长或达上限时禁用「创建」按钮

@@ -2,26 +2,13 @@
 
 /* ===== 右侧栏 ===== */
 #sidebar {
-    position: relative;              /* 供 ::before 的主色缝条定位到侧栏左缘 */
+    position: relative;
     width: var(--sidebar-width);
     flex-shrink: 0;
     background: var(--bg-sidebar);
     /*border-left: 1px solid var(--border-color);*/
     overflow: hidden;
     transition: width var(--transition-speed) ease;
-}
-
-/* 侧栏左缘 --resizer-gap 涂成主区色：让拖拽把手与 main 之间的那条缝看起来属于 main 而非侧栏 */
-#sidebar::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: var(--resizer-gap);
-    height: 100%;
-    background: var(--bg-main);
-    pointer-events: none;   /* 纯装饰，不拦截侧栏内交互 */
-    z-index: 1;
 }
 
 #sidebar.collapsed {
@@ -237,13 +224,13 @@
 }
 
 /* ===== 侧栏宽度拖拽调节（仅当前会话生效，不持久化）===== */
-/* 把手整体落在侧栏内、并与边界留 4px 缝：既不压预览区的悬浮滚动条 #vscrollbar，
-   整条把手（含光标）都可拖，无“看得见却拖不动”的 padding 死区 */
+/* 把手热区紧贴侧栏左缘 B 的右侧内部 [B, B+12]：既不跨到 B 左侧压预览区悬浮滚动条 #vscrollbar，也不留黑缝；
+   8px 亮条左缘对齐 B（占 [B, B+8]），整条热区都在侧栏 26px 左内边距空白内，不遮侧栏内容 */
 #sidebar-resizer {
     position: absolute;
     top: 0;
-    right: var(--sidebar-width);              /* 锚定到侧栏左缘（预览区与侧栏的边界）*/
-    transform: translateX(calc(100% + var(--resizer-gap)));  /* 右移自身宽+缝宽：完全落入侧栏且离边界 --resizer-gap；改宽度无需动这里 */
+    right: var(--sidebar-width);              /* 未平移时右缘锚定 B（占 [B-12, B]）*/
+    transform: translateX(100%);              /* 右移自身宽 12px → 盒子落在 [B, B+12]，左缘即真实边界 B */
     width: 12px;                              /* 整条都是拖动热区 */
     height: 100%;
     z-index: 30;
@@ -251,15 +238,32 @@
     background: transparent;
 }
 
+/* 中央三颗小圆点：常驻可拖提示标志。三颗共用 currentColor，改颜色只需改 color；上下两颗由 box-shadow 生成 */
+#sidebar-resizer::before {
+    content: '';
+    position: absolute;
+    left: 4px;                                  /* 亮条宽 8px，圆点水平居中于亮条中线 B+4 */
+    top: 50%;                                   /* 垂直居中于整个把手 */
+    width: 3px;                                 /* 单颗圆点直径 */
+    height: 3px;
+    border-radius: 50%;
+    background: currentColor;
+    color: rgba(160, 160, 160, 0.55);            /* 圆点颜色（含透明度），上下两颗随动 */
+    box-shadow: 0 -8px 0 currentColor, 0 8px 0 currentColor; /* 圆心间距 6px（±6px 两颗 + 原点一颗） */
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 2;                                 /* 高于 ::after 高亮条，悬停显亮条时圆点不被盖住 */
+}
+
 /* 竖向指示线：平时透明，悬浮 / 拖动时显形 */
 #sidebar-resizer::after {
     content: '';
     position: absolute;
     top: 0;
-    /*left: 3px;*/
+    left: 0;                                  /* 贴把手左缘（即真实边界 B），亮条占 [B, B+8] */
     width: 8px;
     height: 100%;
-    background: rgb(55, 55, 55);
+    background: rgb(78, 78, 78);
     opacity: 0;
     transition: opacity 0.15s ease;
 }

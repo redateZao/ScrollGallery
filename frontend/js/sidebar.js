@@ -568,9 +568,9 @@ function syncFilterRowChips(rowEl, pickedSet) {
     });
     scheduleFavTagChipLayout(box);
 }
-// 按标签池顺序返回已选中的标签定义数组，同时顺手清理已不存在的标签名
+// 按筛选面板顺序（未定制过则为共享标签池顺序）返回已选中的标签定义数组，同时顺手清理已不存在的标签名
 function getTagDefsListOrdered(pickedSet) {
-    const tags = getTags();
+    const tags = getOrderedTagsForPanel('filter');
     const validLower = new Set(tags.map(t => t.name.toLowerCase()));
     Array.from(pickedSet).forEach(n => {
         if (!validLower.has(n.toLowerCase())) pickedSet.delete(n);
@@ -672,7 +672,7 @@ function renderFavFilterPanelList() {
     favFilterListEl.appendChild(allItem);
 
     const pickedLower = new Set(Array.from(filterPicked).map(n => n.toLowerCase()));
-    getTags().forEach(t => {
+    getOrderedTagsForPanel('filter').forEach(t => {
         const item = buildFilterPick(t.color, tagTextColor(t.color), t.name, (el) => {
             const existed = Array.from(filterPicked).find(n => n.toLowerCase() === t.name.toLowerCase());
             if (existed !== undefined) filterPicked.delete(existed);
@@ -756,7 +756,7 @@ window.addEventListener('mousedown', (e) => {
 }, true);
 window.addEventListener('click', (e) => {
     if (e.target && e.target.closest && e.target.closest('#tag-manager-overlay, #tag-delete-confirm-overlay, #tag-color-pop')) return;
-    if (performance.now() - favFilterClosedAt < 500) {
+    if (favFilterClosedAt > 0 && performance.now() - favFilterClosedAt < 500) {
         favFilterClosedAt = 0;
         e.preventDefault();
         e.stopPropagation();
@@ -793,16 +793,19 @@ favTagPanel.innerHTML = `<div class="fav-tag-list"></div>` +
 document.getElementById('app').appendChild(favTagPanel);
 const favTagListEl = favTagPanel.querySelector('.fav-tag-list');
 
-// 两处迷你面板共用标签池拖动排序（事件委托一次绑定即可；拖动只改标签池顺序，不动目录已贴标签的点选顺序与当前勾选集合）
+// 两处迷你面板各自拖动排序（方案 C：手动拖过即独立保存，不回写共享顺序，也不影响其它面板与目录已贴标签顺序）
 const syncFunnelChipsAfterTagReorder = () => {
     syncFilterRowChips(null, favFilterPanel.classList.contains('open') ? filterPicked : activeFilterPicked);
 };
 attachTagDragSort(favTagListEl, '.fav-tag-pick', el => el.querySelector('.fav-tag-pick-name').textContent, {
     scrollEl: favTagListEl,
-    onAfterReorder: syncFunnelChipsAfterTagReorder,
+    floatingClass: 'tag-floating-pick',
+    onCommitOrder: names => savePanelTagOrder('pick', names),
 });
 attachTagDragSort(favFilterListEl, '.fav-tag-pick:not(.fav-filter-all-item)', el => el.querySelector('.fav-tag-pick-name').textContent, {
     scrollEl: favFilterListEl,
+    floatingClass: 'tag-floating-filter',
+    onCommitOrder: names => savePanelTagOrder('filter', names),
     onAfterReorder: syncFunnelChipsAfterTagReorder,
 });
 
@@ -826,10 +829,10 @@ function setTagChipColors(el, bg, fg) {
     el.style.setProperty('--tag-fg-dim', mixHexWith(fg, '#000000', 0.40));
 }
 
-// 按当前标签池渲染迷你面板的可选项（path = 当前行目录路径）
+// 按吊牌面板自身顺序（未定制过则为共享标签池顺序）渲染可选项（path = 当前行目录路径）
 function renderFavTagPanelList(rowEl) {
     const path = rowEl.dataset.favPath;
-    const tags = getTags();
+    const tags = getOrderedTagsForPanel('pick');
     favTagListEl.innerHTML = '';
     if (!tags.length) {
         const empty = document.createElement('div');
@@ -933,7 +936,7 @@ window.addEventListener('mousedown', (e) => {
 }, true);
 window.addEventListener('click', (e) => {
     if (e.target && e.target.closest && e.target.closest('#tag-manager-overlay, #tag-delete-confirm-overlay, #tag-color-pop')) return;
-    if (performance.now() - favTagClosedAt < 500) {
+    if (favTagClosedAt > 0 && performance.now() - favTagClosedAt < 500) {
         favTagClosedAt = 0;
         e.preventDefault();
         e.stopPropagation();
@@ -1163,7 +1166,9 @@ async function renderDirectory(dirPath, opts) {
         // 额外加专属类 back-to-fav 以便单独调间距（保留 up 供固定头部首行识别；普通返回上一级仍是纯 up）
         dirListEl.appendChild(createEntry('返回收藏列表', UP_ICON, 'up back-to-fav', () => renderFavList(), null));
     } else if (info.parent !== null) {
-        dirListEl.appendChild(createEntry('返回上一级目录', UP_ICON, 'up', () => renderDirectory(info.parent), null));
+        // 当前目录下没有其它子目录（下方直接是缩略图区）时加 no-subdirs 补 8px 底部间距；有子目录则保持原紧凑间距
+        const upType = info.dirs.length === 0 ? 'up no-subdirs' : 'up';
+        dirListEl.appendChild(createEntry('返回上一级目录', UP_ICON, upType, () => renderDirectory(info.parent), null));
     }
 
     // 子目录（根级时为盘符，用硬盘图标）

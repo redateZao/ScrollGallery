@@ -184,7 +184,7 @@ function updateVScrollbar() {
     }
     vScrollbar.classList.add('active');
     const trackH = vScrollbar.clientHeight;    // 轨道高（= viewer 可视高）
-    const thumbH = Math.max(30, trackH * (clientHeight / scrollHeight));
+    const thumbH = Math.max(40, trackH * (clientHeight / scrollHeight)); // 最小保底 40px：超长目录滑块不至于过短难点
     const maxTop = trackH - thumbH;
     vThumb.style.height = `${thumbH}px`;
     vThumb.style.top = `${(scrollTop / overflow) * maxTop}px`;

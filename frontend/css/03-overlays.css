@@ -57,7 +57,7 @@
 #vscrollbar {
     position: absolute;
     top: 0;
-    right: var(--sidebar-width); /* 紧贴预览区右缘，避开侧栏 */
+    right: calc(var(--sidebar-width) + 3px); /* 轨道右缘距边界 B 内缩 3px：与贴在 B 上的门把手亮条之间留出 3px 图片间隔（纯覆盖层不占布局宽） */
     width: calc(16px + var(--scroll-extra, 0px));
     height: 100%;
     z-index: 15;

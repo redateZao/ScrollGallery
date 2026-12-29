@@ -158,6 +158,10 @@
 .dir-item.back-to-fav {
     margin-bottom: 8px;
 }
+/* 「返回上一级目录」仅在当前目录没有其它子目录时保留 8px 底部间距（固定/未固定均一致，切换固定不位移；有子目录时维持原紧凑行距） */
+.dir-item.up.no-subdirs {
+    margin-bottom: 8px;
+}
 
 .dir-item:hover {
     background: rgba(255, 255, 255, 0.06);
@@ -770,7 +774,7 @@
     gap: var(--thumb-gap);
     justify-content: flex-start;
     align-content: flex-start;
-    /*margin-top: 10px;*/
+    /*margin-top: 8px;*/
 }
 
 .thumb-item {
@@ -836,10 +840,10 @@
     position: fixed;
     z-index: 1200;                  /* 高于拖动幽灵行(1000)与所有面板 */
     display: none;
-    align-items: center;
+    align-items: flex-start;         /* 封面顶缘对齐第一行文字：长目录名折成多行时图片不再悬在中间 */
     gap: 8px;
     max-width: 420px;               /* JS 按侧栏左侧可用空间动态收紧 */
-    padding: 6px 10px;
+    padding: 10px;                  /* 四边统一 10px：带封面时图片上下空隙与左右一致 */
     border-radius: 6px;
     background: #2b2b2e;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
@@ -870,6 +874,7 @@
 }
 #sg-dir-tooltip .sg-tip-text {
     flex: 1 1 auto;
+    align-self: center;             /* 文字比 3 行封面矮时相对封面垂直居中；文字更高时占满整行高度，封面仍顶对齐 */
     min-width: 0;
     word-break: break-all;          /* 长目录名/无空格路径按任意字符折行完整显示 */
     white-space: normal;

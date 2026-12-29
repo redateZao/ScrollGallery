@@ -35,7 +35,6 @@
     --thumb-w: 132px;   /* 盒子宽 */
     --thumb-h: 180px;   /* 盒子高 */
     --thumb-gap: 3px;  /* 盒子间距 */
-    --resizer-gap: 4px; /* 拖拽把手与边界之间的缝（同时用于把该缝涂成主区色） */
 
     /* 预览区悬浮元素距「预览区右缘」的间隙：各自独立，改一个不影响其它。
        每个元素的“展开态 calc(+ gap)”与“侧栏收起态 right”都引用同一个变量，两者永不脱节 */
@@ -58,6 +57,12 @@
 ::-webkit-scrollbar-thumb { /* 滑块（拖动部分） */
     background: rgba(141, 141, 141, 0.47); /* 主色 */
     border-radius: 5px; /* 圆角；想要细一点可加 border: 2px solid transparent + background-clip */
+}
+
+/* 侧栏滑块最小长度保底 40px：超长列表下原生默认最短仅约 17px 太难抓（未固定时 #sidebar-scroll-body 为 display:contents，不产生滚动条） */
+#sidebar-content::-webkit-scrollbar-thumb,
+#sidebar-scroll-body::-webkit-scrollbar-thumb {
+    min-height: 40px;
 }
 
 ::-webkit-scrollbar-thumb:hover { /* 鼠标悬停滑块 */

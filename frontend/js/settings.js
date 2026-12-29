@@ -10,12 +10,35 @@ settingsBtn.addEventListener('click', (e) => {
     closePageJump();   // 需求④.3：点设置按钮时收起进度条弹窗
 });
 
-// 点击面板外部时关闭
-document.addEventListener('click', (e) => {
-    if (!settingsPanel.contains(e.target)) {
-        settingsPanel.classList.remove('open');
+// 面板外部点击「只收面板、不触发落点动作」：与侧栏筛选 / 吊牌面板同一套 window 捕获拦截策略。
+// 捕获阶段先拦下左键 mousedown（不进目录、不启动行长按拖动、不记录图片区点击起点），
+// 再用 500ms 时间窗配对吞掉紧随的 click（不误进目录 / 点星 / 翻页）；再点设置按钮本身也只收起、不重新弹出。
+let settingsClosedAt = 0;
+window.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || !settingsPanel.classList.contains('open')) return;
+    if (settingsPanel.contains(e.target)) return;   // 点在面板内部：滑块、开关正常操作
+    settingsClosedAt = performance.now();
+    settingsPanel.classList.remove('open');
+    // opacity 隐藏不会自动失焦：归还焦点，避免方向键改隐藏滑块、快捷键被 INPUT 焦点拦截
+    if (settingsPanel.contains(document.activeElement)) document.activeElement.blur();
+    e.preventDefault();
+    e.stopPropagation();
+}, true);
+window.addEventListener('click', (e) => {
+    if (settingsClosedAt > 0 && performance.now() - settingsClosedAt < 500) {
+        settingsClosedAt = 0;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
     }
-});
+    // 兜底（如键盘触发的非鼠标 click）：面板仍开着且点在面板外 → 收面板并拦截
+    if (settingsPanel.classList.contains('open') && !settingsPanel.contains(e.target)) {
+        settingsPanel.classList.remove('open');
+        if (settingsPanel.contains(document.activeElement)) document.activeElement.blur();
+        e.preventDefault();
+        e.stopPropagation();
+    }
+}, true);
 
 // ===== 眼睛按钮：隐藏/显示工具栏其余按钮（可选连同页码与侧栏收起按钮一起隐藏）=====
 const toolbar = document.getElementById('toolbar');

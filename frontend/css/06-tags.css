@@ -279,6 +279,32 @@
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
     transition: none !important;
 }
+/* 本体挂到 body 后脱离原面板祖先：按来源补齐筛选网格 / 吊牌胶囊专属排版，跟手外观与列表内保持一致 */
+.tag-floating-filter.fav-tag-pick {
+    padding: 0 7px;
+    gap: 4px;
+    font-size: calc(12px + var(--font-offset));
+    border-radius: 5px;
+}
+.tag-floating-filter .fav-tag-check {
+    width: calc(13px + var(--font-offset) * 0.5);
+    height: calc(13px + var(--font-offset) * 0.5);
+}
+.tag-floating-pick.fav-tag-pick {
+    min-width: calc(68px + var(--font-offset));
+}
+.tag-floating-pick .fav-tag-pick-name {
+    flex: 0 1 auto;
+}
+.tag-floating-pick.selected .fav-tag-pick-name {
+    flex-basis: calc(100% - 13px - var(--font-offset) * 0.5);
+}
+.tag-floating-pick .fav-tag-check {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+}
 .tag-drag-slot {
     box-sizing: border-box;
     flex: 0 0 auto;
