@@ -574,8 +574,14 @@ const speedSlider = document.getElementById('speed-slider');
 
 function applyGap(level) {
     // 滑块值与面板数字为档位 0~20（对用户隐藏换算），每档对应 3px 实际间距
+    const anchor = captureAnchor(0);   // 锁定视口顶行内容点：抵消上方各图间距变化累加的纵向位移，调整间距时画面不滚动
     document.documentElement.style.setProperty('--image-gap', `${Number(level) * 3}px`);
     document.getElementById('gap-value').textContent = level;
+    if (anchor) {
+        restoreAnchor(anchor);         // 内部强制同步重排后立即改 scrollTop，同帧完成无中间帧跳动
+        autoScrollPos = viewer.scrollTop;   // 同步播放内部位置，播放中调整恢复播放不跳回
+        syncScrollUi();
+    }
 }
 
 function applySpeed(value) {
