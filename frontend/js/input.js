@@ -88,6 +88,7 @@ let zoomAnchor = null;      // 鼠标缩放锚点 {mx0(相对 viewer 左缘的�
 
 function onDragScrollMove(e) {
     if (!dragScroll) return;
+    if (e.buttons === 0) { endDragScroll(); return; } // 自愈兜底：若 mouseup 被原生拖拽等行为吞掉，键已松开时下一次移动立即收尾
     if (!dragScroll.active) {
         const dx = e.clientX - dragScroll.startX;
         const dy = e.clientY - dragScroll.startY;
@@ -178,6 +179,13 @@ viewer.addEventListener('mousedown', (e) => {
         beginDragScroll(e, clickCommitted.dragRight); // 右键长按拖拽手势（拖动 / 缩放 / 已禁用）
     }
 });
+// 拦截图片区一切原生 HTML5 拖放（如从间隙或边缘触发原生图片拖拽）：禁掉原生拖拽会话并同步结束自定义拖拽，
+// 避免原生拖拽接管鼠标流导致 mouseup 丢失、松手后画面仍随鼠标缩放
+viewer.addEventListener('dragstart', (e) => {
+    e.preventDefault();
+    endDragScroll();
+});
+
 viewer.addEventListener('click', (e) => {
     if (e.button !== 0) return;                      // 仅响应鼠标左键
     // 设置小面板弹出时：这一击仅用于收起面板（document 全局监听会自动关闭），
